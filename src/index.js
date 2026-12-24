@@ -152,7 +152,7 @@ async function adminApi(request, env, url) {
       .bind(String(b.buyer_id).slice(0,32),String(b.buyer_name).slice(0,100),product.id,product.name,quantity,product.price_idr*quantity,session.username,String(b.note||"").slice(0,300)).run();
     return json({ok:true,transaction_id:result.meta.last_row_id,status:"pending"},201);
   }
-  const completeMatch = url.pathname.match(/^\\/api\\/transactions\\/(\\d+)\\/complete$/);
+  const completeMatch = url.pathname.match(/^\/api\/transactions\/(\d+)\/complete$/);
   if (completeMatch && request.method === "POST") {
     if (!["owner","admin"].includes(session.role)) return json({error:"Hanya owner/admin yang dapat menyelesaikan transaksi."},403);
     const id = Number(completeMatch[1]);
