@@ -42,13 +42,17 @@ async function adminApi(request, env, url) {
   if (url.pathname === "/api/overview" && request.method === "GET") {
     const d = await dashboardData(env);
     const products = await env.DB.prepare("SELECT * FROM products ORDER BY id DESC").all();
-    const commands = await env.DB.prepare("SELECT * FROM command_configs ORDER BY id DESC").all();
+    const admins = await env.DB.prepare("SELECT discord_id,label,created_at FROM store_admins ORDER BY created_at DESC").all();
+    const permissions = await env.DB.prepare("SELECT * FROM command_permissions ORDER BY command_name").all();
+    const templates = await env.DB.prepare("SELECT * FROM text_templates ORDER BY template_key").all();
+    const transactions = await env.DB.prepare("SELECT * FROM transactions ORDER BY id DESC LIMIT 100").all();
     const fields = await env.DB.prepare("SELECT * FROM dashboard_fields ORDER BY sort_order").all();
-    return json({ data:d, products:products.results, commands:commands.results, fields:fields.results });
+    const commands = await buildSlashCommands();
+    return json({ data:d, products:products.results, commands, admins:admins.results, permissions:permissions.results, templates:templates.results, transactions:transactions.results, fields:fields.results });
   }
   if (url.pathname === "/api/settings" && request.method === "POST") {
     const b = await request.json();
-    const allowed = ["store_name","dashboard_channel_id","dashboard_title","dashboard_color","operational_status","top_buyer_limit"];
+    const allowed = ["store_name","dashboard_channel_id","ticket_channel_id","buyer_list_channel_id","payment_instructions","dashboard_title","dashboard_color","operational_status","top_buyer_limit"];
     const stmt = allowed.filter(k=>b[k] !== undefined).map(k=>env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(k,String(b[k])));
     if (stmt.length) await env.DB.batch(stmt);
     return json({ ok:true });
@@ -87,6 +91,29 @@ async function adminApi(request, env, url) {
     if (!/^[a-z0-9_-]{1,32}$/.test(name) || !b.description || !actions.includes(b.action)) return json({error:"Nama/aksi command tidak valid."},400);
     await env.DB.prepare("INSERT INTO command_configs(name,description,action,enabled,staff_only) VALUES(?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET description=excluded.description,action=excluded.action,enabled=excluded.enabled,staff_only=excluded.staff_only,updated_at=CURRENT_TIMESTAMP")
       .bind(name,String(b.description).slice(0,100),b.action,b.enabled===false?0:1,b.staff_only?1:0).run();
+    return json({ok:true});
+  }
+  if (url.pathname === "/api/admins" && request.method === "POST") {
+    const b=await request.json(), id=String(b.discord_id||"").trim();
+    if (!/^\\d{15,22}$/.test(id)) return json({error:"Discord User ID tidak valid."},400);
+    await env.DB.prepare("INSERT INTO store_admins(discord_id,label) VALUES(?,?) ON CONFLICT(discord_id) DO UPDATE SET label=excluded.label").bind(id,String(b.label||"").slice(0,80)).run();
+    return json({ok:true});
+  }
+  if (url.pathname.startsWith("/api/admins/") && request.method === "DELETE") {
+    await env.DB.prepare("DELETE FROM store_admins WHERE discord_id=?").bind(url.pathname.split("/").pop()).run();
+    return json({ok:true});
+  }
+  if (url.pathname === "/api/permissions" && request.method === "POST") {
+    const b=await request.json();
+    if (!["sales","dashboard","tiket","historis","log"].includes(b.command_name) || !["everyone","admin","specific"].includes(b.access_type)) return json({error:"Permission tidak valid."},400);
+    const ids=Array.isArray(b.user_ids)?b.user_ids.filter(x=>/^\\d{15,22}$/.test(String(x))):[];
+    await env.DB.prepare("INSERT INTO command_permissions(command_name,access_type,user_ids) VALUES(?,?,?) ON CONFLICT(command_name) DO UPDATE SET access_type=excluded.access_type,user_ids=excluded.user_ids,updated_at=CURRENT_TIMESTAMP").bind(b.command_name,b.access_type,JSON.stringify(ids)).run();
+    return json({ok:true});
+  }
+  if (url.pathname === "/api/templates" && request.method === "POST") {
+    const b=await request.json();
+    if (!["ticket_welcome","payment_prompt","order_received","order_done"].includes(b.template_key) || typeof b.content!=="string" || b.content.length>2000) return json({error:"Template tidak valid."},400);
+    await env.DB.prepare("INSERT INTO text_templates(template_key,content) VALUES(?,?) ON CONFLICT(template_key) DO UPDATE SET content=excluded.content,updated_at=CURRENT_TIMESTAMP").bind(b.template_key,b.content).run();
     return json({ok:true});
   }
   if (url.pathname === "/api/commands/sync" && request.method === "POST") {
