@@ -59,7 +59,8 @@ export async function dashboardData(env) {
     env.DB.prepare("SELECT key,value FROM settings").all()
   ]);
   const settingMap = Object.fromEntries(settings.results.map(x => [x.key, x.value]));
-  return { tx: tx.n, revenue: revenue.n, sold: sold.n, top: top.results, fields: fields.results, settings: settingMap };
+  const topLimit = Math.min(25, Math.max(1, Number(settingMap.top_buyer_limit || 5)));
+  return { tx: tx.n, revenue: revenue.n, sold: sold.n, top: top.results.slice(0, topLimit), fields: fields.results, settings: settingMap };
 }
 
 export function rupiah(value) {
