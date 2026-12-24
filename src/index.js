@@ -74,7 +74,7 @@ async function adminApi(request, env, url) {
     const b = await request.json();
     if (!b.name || !Number.isFinite(Number(b.price_idr)) || !Number.isFinite(Number(b.stock))) return json({error:"Nama, harga, dan stok wajib valid."},400);
     const icon = String(b.icon_data || "");
-    if (icon && (!/^data:image\\/(png|jpeg|webp|gif);base64,/.test(icon) || icon.length > 180000)) return json({error:"Icon harus berupa PNG/JPG/WEBP/GIF dan maksimal sekitar 130 KB."},400);
+    if (icon && (!/^data:image\/(png|jpeg|webp|gif);base64,/.test(icon) || icon.length > 180000)) return json({error:"Icon harus berupa PNG/JPG/WEBP/GIF dan maksimal sekitar 130 KB."},400);
     if (b.id) {
       await env.DB.prepare("UPDATE products SET name=?,category=?,price_idr=?,stock=?,active=?,icon_data=? WHERE id=?")
         .bind(String(b.name).slice(0,80),String(b.category||"Robux").slice(0,40),Math.max(0,Math.floor(b.price_idr)),Math.max(0,Math.floor(b.stock)),b.active===false?0:1,icon,Number(b.id)).run();
@@ -95,7 +95,7 @@ async function adminApi(request, env, url) {
   }
   if (url.pathname === "/api/admins" && request.method === "POST") {
     const b=await request.json(), id=String(b.discord_id||"").trim();
-    if (!/^\\d{15,22}$/.test(id)) return json({error:"Discord User ID tidak valid."},400);
+    if (!/^\d{15,22}$/.test(id)) return json({error:"Discord User ID tidak valid."},400);
     await env.DB.prepare("INSERT INTO store_admins(discord_id,label) VALUES(?,?) ON CONFLICT(discord_id) DO UPDATE SET label=excluded.label").bind(id,String(b.label||"").slice(0,80)).run();
     return json({ok:true});
   }
@@ -106,7 +106,7 @@ async function adminApi(request, env, url) {
   if (url.pathname === "/api/permissions" && request.method === "POST") {
     const b=await request.json();
     if (!["sales","dashboard","tiket","historis","log"].includes(b.command_name) || !["everyone","admin","specific"].includes(b.access_type)) return json({error:"Permission tidak valid."},400);
-    const ids=Array.isArray(b.user_ids)?b.user_ids.filter(x=>/^\\d{15,22}$/.test(String(x))):[];
+    const ids=Array.isArray(b.user_ids)?b.user_ids.filter(x=>/^\d{15,22}$/.test(String(x))):[];
     await env.DB.prepare("INSERT INTO command_permissions(command_name,access_type,user_ids) VALUES(?,?,?) ON CONFLICT(command_name) DO UPDATE SET access_type=excluded.access_type,user_ids=excluded.user_ids,updated_at=CURRENT_TIMESTAMP").bind(b.command_name,b.access_type,JSON.stringify(ids)).run();
     return json({ok:true});
   }
@@ -179,12 +179,12 @@ async function handleDiscord(request, env) {
     const rows = await env.DB.prepare("SELECT product_name,quantity,amount_idr,status,created_at FROM transactions WHERE buyer_id=? ORDER BY id DESC LIMIT 10").bind(userId).all();
     const total = await env.DB.prepare("SELECT COUNT(*) AS n FROM transactions WHERE buyer_id=?").bind(userId).first();
     const lines = rows.results.map(x=>`• ${x.product_name} × ${x.quantity} · ${rupiah(x.amount_idr)} · ${x.status} · ${x.created_at}`);
-    const content = `Riwayat pembelian <@${userId}>. Total transaksi: ${total?.n||0}\\n${lines.join("\\n") || "Belum ada transaksi."}`;
+    const content = `Riwayat pembelian <@${userId}>. Total transaksi: ${total?.n||0}\n${lines.join("\n") || "Belum ada transaksi."}`;
     return json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
   }
   if (name === "log") {
     const rows = await env.DB.prepare("SELECT buyer_name,product_name,amount_idr,status,created_at FROM transactions ORDER BY id DESC LIMIT 15").all();
-    const content = rows.results.map(x=>`• ${x.buyer_name} · ${x.product_name} · ${rupiah(x.amount_idr)} · ${x.status} · ${x.created_at}`).join("\\n") || "Belum ada log transaksi.";
+    const content = rows.results.map(x=>`• ${x.buyer_name} · ${x.product_name} · ${rupiah(x.amount_idr)} · ${x.status} · ${x.created_at}`).join("\n") || "Belum ada log transaksi.";
     return json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
   }
   if (name === "tiket") {
