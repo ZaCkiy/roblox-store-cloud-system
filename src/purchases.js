@@ -65,7 +65,7 @@ async function processSelect(env, interaction) {
   });
   await discordApi(`/channels/${channelId}/messages`,env.DISCORD_BOT_TOKEN,{
     method:"POST",
-    body:JSON.stringify({content:`Pesanan #${orderId} dibuat.\n${text}\n\nInstruksi pembayaran:\n${instructions}`,components:[{type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:`purchase_proof:${orderId}`}]}]})
+    body:JSON.stringify({content:\`Pesanan #\${orderId} dibuat.\n\${text}\n\nInstruksi pembayaran:\n\${instructions}\`.slice(0,1900),components:[{type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:\`purchase_proof:\${orderId}\`}]}]})
   });
   await followup(env,interaction,{content:`Produk ${product.name} dipilih. Silakan ikuti instruksi pembayaran di tiket.`});
 }
