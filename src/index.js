@@ -77,7 +77,7 @@ async function adminApi(request, env, url) {
     return json({ok:true});
   }
   if (url.pathname === "/api/commands/sync" && request.method === "POST") {
-    const commands = await buildSlashCommands(env);
+    const commands = await buildSlashCommands();
     const result = await registerCommands(env, commands);
     return json({ok:true, count:result.length});
   }
@@ -96,21 +96,14 @@ async function adminApi(request, env, url) {
   return json({error:"Endpoint tidak ditemukan."},404);
 }
 
-async function buildSlashCommands(env) {
-  const rows = await env.DB.prepare("SELECT name,description,enabled FROM command_configs WHERE enabled=1").all();
-  const commands = rows.results.map(x=>({type:1,name:x.name,description:x.description,dm_permission:false}));
-  commands.push({type:1,name:"trx",description:"Kelola transaksi toko",options:[
-    {type:1,name:"add",description:"Catat transaksi selesai",options:[
-      {type:6,name:"buyer",description:"Pembeli",required:true},
-      {type:3,name:"product",description:"Nama produk",required:true},
-      {type:4,name:"amount",description:"Total pembayaran dalam rupiah",required:true},
-      {type:4,name:"quantity",description:"Jumlah produk",required:false}
-    ]},
-    {type:1,name:"refund",description:"Batalkan transaksi terakhir pembeli",options:[
-      {type:6,name:"buyer",description:"Pembeli",required:true}
-    ]}
-  ]});
-  return commands;
+async function buildSlashCommands() {
+  return [
+    {type:1,name:"sales",description:"Ringkasan penjualan"},
+    {type:1,name:"dashboard",description:"Perbarui dashboard toko"},
+    {type:1,name:"tiket",description:"Buat tiket pembelian"},
+    {type:1,name:"historis",description:"Lihat riwayat pembelianmu"},
+    {type:1,name:"log",description:"Lihat log transaksi toko"}
+  ];
 }
 
 async function handleDiscord(request, env) {
@@ -123,37 +116,40 @@ async function handleDiscord(request, env) {
   const options = interaction.data?.options || [];
   const member = interaction.member?.user || interaction.user || {};
   const userId = member.id;
-  const adminIds = (env.ADMIN_DISCORD_IDS || "").split(",").map(x=>x.trim()).filter(Boolean);
-  const isAdmin = adminIds.includes(userId);
-  const configs = await env.DB.prepare("SELECT name,action,staff_only FROM command_configs WHERE name=? AND enabled=1").bind(name).first();
-
-  if (name === "trx") {
-    if (!isAdmin) return json({type:4,data:{content:"Khusus admin/staff yang diizinkan.",flags:64}});
-    const sub = options[0];
-    if (sub?.name === "add") {
-      const o = Object.fromEntries((sub.options||[]).map(x=>[x.name,x]));
-      const buyer = o.buyer?.value;
-      const product = o.product?.value;
-      const amount = Number(o.amount?.value);
-      const quantity = Number(o.quantity?.value || 1);
-      if (!buyer || !product || !Number.isSafeInteger(amount) || amount < 0) return json({type:4,data:{content:"Input transaksi tidak valid.",flags:64}});
-      const buyerUser = interaction.data?.resolved?.users?.[buyer] || {};
-      await env.DB.prepare("INSERT INTO transactions(buyer_id,buyer_name,product_name,quantity,amount_idr,staff_id) VALUES(?,?,?,?,?,?)")
-        .bind(buyer,buyerUser.global_name||buyerUser.username||buyer,product,quantity,amount,userId).run();
-      await upsertDashboard(env, await buildDashboardEmbed(env)).catch(()=>{});
-      return json({type:4,data:{content:`Transaksi tercatat. ${product} × ${quantity}, ${rupiah(amount)}.`,flags:64}});
-    }
-    return json({type:4,data:{content:"Subcommand belum didukung.",flags:64}});
-  }
-  if (!configs) return json({type:4,data:{content:"Command tidak aktif atau belum terdaftar.",flags:64}});
-  if (configs.staff_only && !isAdmin) return json({type:4,data:{content:"Command ini khusus staff.",flags:64}});
-  if (configs.action === "dashboard_refresh") {
-    if (!isAdmin) return json({type:4,data:{content:"Khusus admin.",flags:64}});
+  const adminRow = await env.DB.prepare("SELECT discord_id FROM store_admins WHERE discord_id=?").bind(userId).first().catch(()=>null);
+  const envAdmins = (env.ADMIN_DISCORD_IDS || "").split(",").map(x=>x.trim()).filter(Boolean);
+  const isAdmin = Boolean(adminRow || envAdmins.includes(userId));
+  const permission = await env.DB.prepare("SELECT access_type,user_ids FROM command_permissions WHERE command_name=?").bind(name).first().catch(()=>null);
+  const allowedIds = (()=>{try{return JSON.parse(permission?.user_ids||"[]")}catch{return []}})();
+  const allowed = name === "tiket" || name === "historis" || (permission?.access_type === "everyone") ||
+    (permission?.access_type === "admin" && isAdmin) ||
+    (permission?.access_type === "specific" && (isAdmin || allowedIds.includes(userId))) ||
+    (!permission && (name === "sales" ? isAdmin : name === "dashboard" || name === "log" ? isAdmin : false));
+  if (!allowed) return json({type:4,data:{content:"Gagal. Kamu tidak memiliki izin untuk menggunakan command ini.",flags:64}});
+  if (name === "dashboard") {
     await upsertDashboard(env, await buildDashboardEmbed(env));
     return json({type:4,data:{content:"Dashboard Discord diperbarui.",flags:64}});
   }
-  const content = await runCommandAction(env, configs.action);
-  return json({type:4,data:{content,allowed_mentions:{parse:[]}}});
+  if (name === "sales") {
+    const content = await runCommandAction(env,"sales_summary");
+    return json({type:4,data:{content,allowed_mentions:{parse:[]}}});
+  }
+  if (name === "historis") {
+    const rows = await env.DB.prepare("SELECT product_name,quantity,amount_idr,status,created_at FROM transactions WHERE buyer_id=? ORDER BY id DESC LIMIT 10").bind(userId).all();
+    const total = await env.DB.prepare("SELECT COUNT(*) AS n FROM transactions WHERE buyer_id=?").bind(userId).first();
+    const lines = rows.results.map(x=>`• ${x.product_name} × ${x.quantity} · ${rupiah(x.amount_idr)} · ${x.status} · ${x.created_at}`);
+    const content = `Riwayat pembelian <@${userId}>. Total transaksi: ${total?.n||0}\\n${lines.join("\\n") || "Belum ada transaksi."}`;
+    return json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
+  }
+  if (name === "log") {
+    const rows = await env.DB.prepare("SELECT buyer_name,product_name,amount_idr,status,created_at FROM transactions ORDER BY id DESC LIMIT 15").all();
+    const content = rows.results.map(x=>`• ${x.buyer_name} · ${x.product_name} · ${rupiah(x.amount_idr)} · ${x.status} · ${x.created_at}`).join("\\n") || "Belum ada log transaksi.";
+    return json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
+  }
+  if (name === "tiket") {
+    return json({type:4,data:{content:"Sistem tiket sedang disiapkan. Silakan coba kembali setelah konfigurasi pembelian di Control Panel selesai.",flags:64}});
+  }
+  return json({type:4,data:{content:"Command tidak dikenal.",flags:64}});
 }
 
 export default {
