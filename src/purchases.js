@@ -32,7 +32,12 @@ async function validDiscountCode(env, rawCode) {
   return {ok:true,code:row.code,percent:Number(row.discount_percent),id:Number(row.id)};
 }
 async function showProductPicker(env, channelId, session, notice="") {
-  const products=await env.DB.prepare("SELECT id,name,price_idr,stock,discount_percent FROM products WHERE active=1 AND stock>0 ORDER BY name LIMIT 25").all();
+  const productQuery=session.discount_code
+    ? "SELECT p.id,p.name,p.price_idr,p.stock,p.discount_percent FROM products p WHERE p.active=1 AND p.stock>0 AND (NOT EXISTS(SELECT 1 FROM discount_code_products d JOIN discount_codes c ON c.id=d.code_id WHERE c.code=? COLLATE NOCASE) OR EXISTS(SELECT 1 FROM discount_code_products d JOIN discount_codes c ON c.id=d.code_id WHERE c.code=? COLLATE NOCASE AND d.product_id=p.id)) ORDER BY p.name LIMIT 25"
+    : "SELECT id,name,price_idr,stock,discount_percent FROM products WHERE active=1 AND stock>0 ORDER BY name LIMIT 25";
+  const products=session.discount_code
+    ? await env.DB.prepare(productQuery).bind(session.discount_code,session.discount_code).all()
+    : await env.DB.prepare(productQuery).all();
   if(!products.results.length) {
     await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:"Tidak ada produk tersedia saat ini."})});
     return;
