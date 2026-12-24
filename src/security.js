@@ -8,10 +8,16 @@ function hexToBytes(hex) {
 export async function verifyDiscordRequest(request, rawBody, publicKey) {
   const signature = request.headers.get("X-Signature-Ed25519");
   const timestamp = request.headers.get("X-Signature-Timestamp");
-  if (!signature || !timestamp || !publicKey) return false;
+  if (!signature || !timestamp || !publicKey || !/^\\d{10,}$/.test(timestamp)) return false;
+  const signedAt = Number(timestamp);
+  const now = Math.floor(Date.now() / 1000);
+  if (!Number.isSafeInteger(signedAt) || Math.abs(now - signedAt) > 300) return false;
   try {
-    const key = await crypto.subtle.importKey("raw", hexToBytes(publicKey), { name: "Ed25519" }, false, ["verify"]);
-    return await crypto.subtle.verify("Ed25519", key, hexToBytes(signature), encoder.encode(timestamp + rawBody));
+    const keyBytes = hexToBytes(publicKey);
+    const signatureBytes = hexToBytes(signature);
+    if (keyBytes.length !== 32 || signatureBytes.length !== 64) return false;
+    const key = await crypto.subtle.importKey("raw", keyBytes, { name: "Ed25519" }, false, ["verify"]);
+    return await crypto.subtle.verify("Ed25519", key, signatureBytes, encoder.encode(timestamp + rawBody));
   } catch { return false; }
 }
 
@@ -25,7 +31,11 @@ export async function verifySessionCookie(cookie, secret) {
   if (!cookie || !secret) return null;
   const [payload, signature] = cookie.split(".");
   if (!payload || !signature) return null;
-  if (signature !== await signSession(payload, secret)) return null;
+  const expected = await signSession(payload, secret);
+  if (signature.length !== expected.length) return null;
+  let diff = 0;
+  for (let i = 0; i < signature.length; i++) diff |= signature.charCodeAt(i) ^ expected.charCodeAt(i);
+  if (diff !== 0) return null;
   try {
     const decoded = JSON.parse(atob(payload.replaceAll("-","+").replaceAll("_","/")));
     if (decoded.exp < Math.floor(Date.now() / 1000)) return null;
