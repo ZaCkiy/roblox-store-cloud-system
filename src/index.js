@@ -23,8 +23,20 @@ async function adminApi(request, env, url) {
   if (url.pathname === "/api/login" && request.method === "POST") {
     const body = await request.json().catch(()=>({}));
     if (!env.ADMIN_SESSION_SECRET) return json({ error: "Konfigurasi sesi server belum lengkap." }, 500);
-    const user = await verifyUserPassword(body.username, body.password);
-    if (!user) return json({ error: "Username atau password salah." }, 401);
+    const usernameKey = String(body.username || "").trim().toLowerCase().slice(0,80);
+    if (!usernameKey || typeof body.password !== "string" || body.password.length > 256) return json({error:"Kredensial tidak valid."},400);
+    const now = Math.floor(Date.now()/1000);
+    const attempt = await env.DB.prepare("SELECT attempts,window_started_at,locked_until FROM login_attempts WHERE username_key=?").bind(usernameKey).first();
+    if (Number(attempt?.locked_until || 0) > now) return json({error:"Terlalu banyak percobaan login. Coba lagi beberapa menit."},429,{"Retry-After":String(Number(attempt.locked_until)-now)});
+    const user = await verifyUserPassword(usernameKey, body.password);
+    if (!user) {
+      const windowStart = Number(attempt?.window_started_at || 0);
+      const attempts = windowStart && now-windowStart < 900 ? Number(attempt?.attempts || 0)+1 : 1;
+      const lockedUntil = attempts >= 8 ? now+900 : 0;
+      await env.DB.prepare("INSERT INTO login_attempts(username_key,attempts,window_started_at,locked_until,updated_at) VALUES(?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(username_key) DO UPDATE SET attempts=excluded.attempts,window_started_at=excluded.window_started_at,locked_until=excluded.locked_until,updated_at=CURRENT_TIMESTAMP").bind(usernameKey,attempts,windowStart && now-windowStart < 900 ? windowStart : now,lockedUntil).run();
+      return json({ error: "Username atau password salah." }, 401);
+    }
+    await env.DB.prepare("DELETE FROM login_attempts WHERE username_key=?").bind(usernameKey).run();
     const payload = btoa(JSON.stringify({ username:user.username, role:user.role, exp: Math.floor(Date.now()/1000)+43200 }))
       .replaceAll("+","-").replaceAll("/","_").replaceAll("=","");
     const cookie = `${payload}.${await signSession(payload, env.ADMIN_SESSION_SECRET)}`;
@@ -33,7 +45,12 @@ async function adminApi(request, env, url) {
   if (url.pathname === "/api/logout" && request.method === "POST") {
     return json({ ok:true }, 200, { "Set-Cookie": cookieHeader("",0) });
   }
-  if (!await adminAuth(request, env)) return json({ error:"Sesi admin tidak valid." }, 401);
+  const session = await adminAuth(request, env);
+  if (!session) return json({ error:"Sesi admin tidak valid." }, 401);
+  const ownerOnly = ["/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh"];
+  if (ownerOnly.some(path => url.pathname === path || url.pathname.startsWith(path + "/")) && !["owner","admin"].includes(session.role)) {
+    return json({error:"Akses ditolak. Hanya owner/admin yang dapat mengubah konfigurasi ini."},403);
+  }
 
   if (url.pathname === "/api/members/sync" && request.method === "POST") {
     const result = await syncMemberCount(env, true);
@@ -118,11 +135,30 @@ async function adminApi(request, env, url) {
   }
   if (url.pathname === "/api/transactions" && request.method === "POST") {
     const b = await request.json();
-    if (!b.buyer_id || !b.buyer_name || !b.product_name || !Number.isFinite(Number(b.amount_idr))) return json({error:"Data transaksi tidak lengkap."},400);
-    await env.DB.prepare("INSERT INTO transactions(buyer_id,buyer_name,product_name,quantity,amount_idr,staff_id,note) VALUES(?,?,?,?,?,?,?)")
-      .bind(String(b.buyer_id),String(b.buyer_name).slice(0,100),String(b.product_name).slice(0,100),Math.max(1,Math.floor(b.quantity||1)),Math.max(0,Math.floor(b.amount_idr)),String(b.staff_id||"admin"),String(b.note||"").slice(0,300)).run();
-    await upsertDashboard(env, await buildDashboardEmbed(env)).catch(()=>{});
-    return json({ok:true});
+    const productId = Number(b.product_id);
+    const quantity = Number(b.quantity || 1);
+    if (!b.buyer_id || !b.buyer_name || !Number.isSafeInteger(productId) || productId < 1 || !Number.isSafeInteger(quantity) || quantity < 1 || quantity > 100) return json({error:"Pembeli, produk, dan jumlah transaksi wajib valid."},400);
+    const product = await env.DB.prepare("SELECT id,name,price_idr,stock,active FROM products WHERE id=?").bind(productId).first();
+    if (!product || !product.active) return json({error:"Produk tidak ditemukan atau tidak aktif."},404);
+    if (product.stock < quantity) return json({error:"Stok produk tidak mencukupi."},409);
+    const result = await env.DB.prepare("INSERT INTO transactions(buyer_id,buyer_name,product_id,product_name,quantity,amount_idr,status,staff_id,note) VALUES(?,?,?,?,?,?,'pending',?,?)")
+      .bind(String(b.buyer_id).slice(0,32),String(b.buyer_name).slice(0,100),product.id,product.name,quantity,product.price_idr*quantity,session.username,String(b.note||"").slice(0,300)).run();
+    return json({ok:true,transaction_id:result.meta.last_row_id,status:"pending"},201);
+  }
+  const completeMatch = url.pathname.match(/^\\/api\\/transactions\\/(\\d+)\\/complete$/);
+  if (completeMatch && request.method === "POST") {
+    if (!["owner","admin"].includes(session.role)) return json({error:"Hanya owner/admin yang dapat menyelesaikan transaksi."},403);
+    const id = Number(completeMatch[1]);
+    const tx = await env.DB.prepare("SELECT id,product_id,quantity,status FROM transactions WHERE id=?").bind(id).first();
+    if (!tx) return json({error:"Transaksi tidak ditemukan."},404);
+    if (tx.status !== "pending") return json({error:"Hanya transaksi pending yang dapat diselesaikan."},409);
+    const batch = await env.DB.batch([
+      env.DB.prepare("UPDATE products SET stock=stock-? WHERE id=? AND stock>=?").bind(tx.quantity,tx.product_id,tx.quantity),
+      env.DB.prepare("UPDATE transactions SET status='completed',staff_id=?,completed_by=?,completed_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending' AND changes()=1").bind(session.username,session.username,id)
+    ]);
+    if (Number(batch[0]?.meta?.changes || 0) !== 1 || Number(batch[1]?.meta?.changes || 0) !== 1) return json({error:"Stok tidak cukup atau transaksi sudah diproses."},409);
+    await upsertDashboard(env, await buildDashboardEmbed(env)).catch(error=>console.error("Dashboard refresh after transaction failed",error));
+    return json({ok:true,status:"completed"});
   }
   return json({error:"Endpoint tidak ditemukan."},404);
 }
