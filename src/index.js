@@ -188,6 +188,19 @@ async function adminApi(request, env, url) {
     await env.DB.prepare("INSERT INTO command_permissions(command_name,access_type,user_ids) VALUES(?,?,?) ON CONFLICT(command_name) DO UPDATE SET access_type=excluded.access_type,user_ids=excluded.user_ids,updated_at=CURRENT_TIMESTAMP").bind(b.command_name,b.access_type,JSON.stringify(ids)).run();
     return json({ok:true});
   }
+  if (url.pathname === "/api/payment-methods" && request.method === "POST") {
+    const b=await request.json();
+    if(!Array.isArray(b.methods)||b.methods.length>20)return json({error:"Metode pembayaran maksimal 20 item."},400);
+    const seen=new Set(),methods=[];
+    for(const item of b.methods){
+      const id=String(item?.id||"").trim(),name=String(item?.name||"").trim(),label=String(item?.label||"").trim(),instructions=String(item?.instructions||""),image=String(item?.image||"");
+      if(!/^[A-Za-z0-9_-]{1,48}$/.test(id)||seen.has(id)||!name||name.length>60||label.length>80||instructions.length>1500)return json({error:"Data metode pembayaran tidak valid."},400);
+      if(image&&(image.length>700000||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(image)))return json({error:"Gambar harus PNG, JPG, atau WebP maksimal 500 KB."},400);
+      seen.add(id);methods.push({id,name,label,instructions,image});
+    }
+    await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('payment_methods_json',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(JSON.stringify(methods)).run();
+    return json({ok:true,count:methods.length});
+  }
   if (url.pathname === "/api/templates" && request.method === "POST") {
     const b=await request.json();
     if (!["ticket_welcome","payment_prompt","order_received","order_done"].includes(b.template_key) || typeof b.content!=="string" || b.content.length>2000) return json({error:"Template tidak valid."},400);
