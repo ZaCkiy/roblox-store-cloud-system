@@ -215,7 +215,7 @@ async function handleDiscord(request, env, ctx) {
   if (!await verifyDiscordRequest(request, raw, env.DISCORD_PUBLIC_KEY)) return new Response("Invalid signature",{status:401});
   const interaction = JSON.parse(raw);
   if (interaction.type === 1) return json({type:1});
-  const purchaseResponse = handlePurchaseInteraction(env, interaction, ctx);
+  const purchaseResponse = await handlePurchaseInteraction(env, interaction, ctx);
   if (purchaseResponse) return purchaseResponse;
   if (interaction.type !== 2) return json({type:4,data:{content:"Interaksi belum didukung.",flags:64}});
   const name = interaction.data?.name;
