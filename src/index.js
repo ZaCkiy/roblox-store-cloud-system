@@ -94,7 +94,8 @@ async function adminApi(request, env, url) {
     if (b.operational_status !== undefined && !["OPEN","CLOSED","BREAK"].includes(String(b.operational_status))) return json({error:"Status toko tidak valid."},400);
     for (const key of ["store_name","dashboard_title"]) if (b[key] !== undefined && String(b[key]).length>100) return json({error:key+" maksimal 100 karakter."},400);
     if (b.payment_instructions !== undefined && String(b.payment_instructions).length>1500) return json({error:"Instruksi pembayaran maksimal 1500 karakter."},400);
-    const allowed = ["store_name","dashboard_channel_id","ticket_channel_id","buyer_list_channel_id","payment_instructions","dashboard_title","dashboard_color","operational_status","top_buyer_limit"];
+    for (const key of ["payment_methods_intro","payment_after_text"]) if (b[key] !== undefined && String(b[key]).length>1500) return json({error:"Teks pembayaran maksimal 1500 karakter."},400);
+    const allowed = ["store_name","dashboard_channel_id","ticket_channel_id","buyer_list_channel_id","payment_instructions","payment_methods_intro","payment_after_text","dashboard_title","dashboard_color","operational_status","top_buyer_limit"];
     const stmt = allowed.filter(k=>b[k] !== undefined).map(k=>env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(k,String(b[k]).trim()));
     if (stmt.length) await env.DB.batch(stmt);
     return json({ ok:true });
@@ -204,6 +205,7 @@ async function adminApi(request, env, url) {
   if (url.pathname === "/api/templates" && request.method === "POST") {
     const b=await request.json();
     if (!["ticket_welcome","payment_prompt","order_received","order_done"].includes(b.template_key) || typeof b.content!=="string" || b.content.length>2000) return json({error:"Template tidak valid."},400);
+    for (const key of ["payment_methods_intro","payment_after_text"]) if (b[key] !== undefined) { if (typeof b[key] !== "string" || b[key].length>1500) return json({error:"Teks pembayaran maksimal 1500 karakter."},400); await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(key,b[key]).run(); }
     if (b.image_assets && typeof b.image_assets==="object") {
       const allowedAssets=["payment_bank_image","payment_store_image"];
       const writes=[];
