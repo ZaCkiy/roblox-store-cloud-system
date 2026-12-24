@@ -69,76 +69,99 @@ async function processSelect(env, interaction) {
   });
   await followup(env,interaction,{content:`Produk ${product.name} dipilih. Silakan ikuti instruksi pembayaran di tiket.`});
 }
-async function processProof(env, interaction, orderId) {
+function proofUploadModal(orderId) {
+  return {
+    type: 9,
+    data: {
+      custom_id: `purchase_proof_modal:${orderId}`,
+      title: "Upload Bukti Pembayaran",
+      components: [{
+        type: 18,
+        label: "Pilih gambar bukti pembayaran",
+        description: "Pilih gambar dari galeri HP atau file di komputer. Format gambar seperti PNG, JPG, atau WEBP.",
+        component: {
+          type: 19,
+          custom_id: "payment_proof_file",
+          min_values: 1,
+          max_values: 1,
+          required: true,
+          file_types: ["image"]
+        }
+      }]
+    }
+  };
+}
+async function processProofUpload(env, interaction, orderId) {
   const user = interaction.member?.user || interaction.user || {};
   const order = await env.DB.prepare("SELECT * FROM purchase_orders WHERE id=? AND buyer_id=?").bind(orderId,user.id).first();
   if (!order) return followup(env,interaction,{content:"Pesanan tidak ditemukan atau bukan milikmu."});
   if (order.status !== "pending_payment") return followup(env,interaction,{content:"Pesanan ini sudah mengirim bukti atau sudah diproses."});
-  const messages = await discordApi(`/channels/${order.ticket_channel_id}/messages?limit=100`,env.DISCORD_BOT_TOKEN);
-  const isImageAttachment = a => {
-    const type = String(a.content_type || "").toLowerCase().split(";")[0].trim();
-    const filename = String(a.filename || "").toLowerCase();
-    const urls = [a.url, a.proxy_url].filter(Boolean).join(" ");
-    return type.startsWith("image/") ||
-      /\.(png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(filename) ||
-      /\.(png|jpe?g|webp|gif|bmp|heic|heif)(?:[?#\s]|$)/i.test(urls);
-  };
-  // A private purchase thread is already bound to this buyer's order. Do not rely
-  // on author matching here: Discord may return partial member data for thread messages.
-  const imageFromMessage = m => {
-    const direct = (m.attachments || []).find(isImageAttachment);
-    if (direct) return direct;
-    // Discord may expose pasted image links as embed image/thumbnail instead of attachments.
-    const embedded = (m.embeds || []).flatMap(e => [e.image?.url, e.thumbnail?.url]).filter(Boolean)
-      .find(url => /\.(png|jpe?g|webp|gif|bmp|heic|heif)(?:[?#]|$)/i.test(url));
-    if (embedded) return { url: embedded, filename: "embedded-image", content_type: "image/*" };
-    const linked = String(m.content || "").match(/https?:\/\/[^\s<>]+\.(?:png|jpe?g|webp|gif|bmp|heic|heif)(?:\?[^\s<>]*)?/i)?.[0];
-    if (linked) return { url: linked, filename: "linked-image", content_type: "image/*" };
-    return null;
-  };
-  const proofMessages = (Array.isArray(messages) ? messages : []).filter(m => imageFromMessage(m));
-  const proofMessage = proofMessages.find(m => String(m.author?.id || "") === String(order.buyer_id)) || proofMessages[0];
-  const attachment = proofMessage ? imageFromMessage(proofMessage) : null;
-  if (!attachment) {
-    console.warn("Payment proof attachment not found", {
-      orderId,
-      channelId: order.ticket_channel_id,
-      messageCount: Array.isArray(messages) ? messages.length : -1,
-      buyerId: String(order.buyer_id),
-      messagesWithAttachments: (Array.isArray(messages) ? messages : []).filter(m => (m.attachments || []).length).map(m => ({
-        authorId: String(m.author?.id || ""),
-        attachmentCount: m.attachments.length,
-        embedCount: (m.embeds || []).length,
-        contentLength: String(m.content || "").length,
-        embeds: (m.embeds || []).map(e => ({ hasImage: Boolean(e.image?.url), hasThumbnail: Boolean(e.thumbnail?.url), type: String(e.type || "") })),
-        attachments: m.attachments.map(a => ({
-          filename: String(a.filename || "").slice(0,120),
-          contentType: String(a.content_type || "").slice(0,80)
-        }))
-      }))
-    });
-    return followup(env,interaction,{content:"Bukti gambar belum terbaca oleh bot. Pastikan gambar dikirim sebagai lampiran langsung di thread tiket ini, bukan sebagai link. Jika sudah, coba tekan tombol sekali lagi."});
+
+  const rows = interaction.data?.components || [];
+  const upload = rows.flatMap(row => row.component ? [row.component] : (row.components || []))
+    .find(component => component.custom_id === "payment_proof_file");
+  const attachmentIds = Array.isArray(upload?.values) ? upload.values : [];
+  const attachment = attachmentIds.map(id => interaction.data?.resolved?.attachments?.[id]).find(Boolean);
+  const contentType = String(attachment?.content_type || "").toLowerCase().split(";")[0].trim();
+  const filename = String(attachment?.filename || "payment-proof").replace(/[^a-zA-Z0-9._-]/g,"_").slice(0,100);
+  if (!attachment?.url || !contentType.startsWith("image/")) {
+    return followup(env,interaction,{content:"File tidak terbaca sebagai gambar. Buka tombol upload lalu pilih gambar PNG, JPG, atau WEBP."});
   }
+  if (Number(attachment.size || 0) > 10 * 1024 * 1024) {
+    return followup(env,interaction,{content:"Ukuran gambar terlalu besar untuk diproses. Gunakan gambar maksimal 10 MB."});
+  }
+
   const buyerChannel = await setting(env,"buyer_list_channel_id");
   if (!/^\d{15,22}$/.test(buyerChannel)) return followup(env,interaction,{content:"Buyer List Channel belum dikonfigurasi admin. Hubungi admin toko."});
-  const submitted = await env.DB.prepare("UPDATE purchase_orders SET status='proof_submitted',proof_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending_payment'").bind(attachment.url,orderId).run();
-  if (Number(submitted.meta?.changes || 0)!==1) return followup(env,interaction,{content:"Bukti pesanan ini sudah dikirim sebelumnya."});
-  const payload = {
-    embeds:[{title:`Bukti Pembayaran #${orderId}`,color:0x5865F2,fields:[
-      {name:"Pembeli",value:`${order.buyer_name} (<@${order.buyer_id}>)`,inline:true},
-      {name:"Username Roblox",value:order.roblox_username,inline:true},
-      {name:"Produk",value:order.product_name,inline:true},
-      {name:"Total",value:rupiah(order.total_idr),inline:true},
-      {name:"Waktu",value:new Date().toISOString(),inline:true}
-    ],image:{url:attachment.url}}],
-    components:[{type:1,components:[{type:2,style:3,label:"Done · Pesanan selesai",custom_id:`purchase_done:${orderId}`}]}],
-    allowed_mentions:{parse:[]}
-  };
-  await discordApi(`/channels/${buyerChannel}/messages`,env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
-  const received = await env.DB.prepare("SELECT content FROM text_templates WHERE template_key='order_received'").first();
-  const receivedText = template(received?.content || "Pesanan {order_id} dari {user} sudah diterima.",{user:`<@${order.buyer_id}>`,server:interaction.guild_id||"",product:order.product_name,price:rupiah(order.total_idr),order_id:orderId,roblox_username:order.roblox_username});
-  await discordApi(`/channels/${order.ticket_channel_id}/messages`,env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:receivedText,allowed_mentions:{parse:[]}})});
-  await followup(env,interaction,{content:"Bukti pembayaran berhasil dikirim ke admin. Tunggu verifikasi."});
+
+  const reserved = await env.DB.prepare("UPDATE purchase_orders SET status='proof_submitted',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending_payment'").bind(orderId).run();
+  if (Number(reserved.meta?.changes || 0)!==1) return followup(env,interaction,{content:"Bukti pesanan ini sudah dikirim atau sedang diproses."});
+
+  try {
+    const source = await fetch(attachment.url);
+    if (!source.ok) throw new Error(`Discord upload download failed: HTTP ${source.status}`);
+    const bytes = await source.arrayBuffer();
+    if (!bytes.byteLength || bytes.byteLength > 10 * 1024 * 1024) throw new Error("Uploaded image is empty or exceeds 10 MB.");
+    const imageBlob = new Blob([bytes],{type:contentType});
+    const payload = {
+      embeds:[{title:`Bukti Pembayaran #${orderId}`,color:0x5865F2,fields:[
+        {name:"Pembeli",value:`${order.buyer_name} (<@${order.buyer_id}>)`,inline:true},
+        {name:"Username Roblox",value:order.roblox_username,inline:true},
+        {name:"Produk",value:order.product_name,inline:true},
+        {name:"Total",value:rupiah(order.total_idr),inline:true},
+        {name:"Waktu",value:new Date().toISOString(),inline:true}
+      ],image:{url:`attachment://${filename}`}}],
+      components:[{type:1,components:[{type:2,style:3,label:"Done · Pesanan selesai",custom_id:`purchase_done:${orderId}`}]}],
+      allowed_mentions:{parse:[]}
+    };
+    const form = new FormData();
+    form.append("payload_json",JSON.stringify(payload));
+    form.append("files[0]",imageBlob,filename);
+    const response = await fetch(`https://discord.com/api/v10/channels/${buyerChannel}/messages`,{
+      method:"POST",
+      headers:{Authorization:`Bot ${env.DISCORD_BOT_TOKEN}`},
+      body:form
+    });
+    const responseText = await response.text();
+    if (!response.ok) throw new Error(`Discord Buyer List upload failed: HTTP ${response.status} ${responseText.slice(0,300)}`);
+    const posted = JSON.parse(responseText);
+    const uploadedImage = posted.attachments?.[0];
+    if (!uploadedImage?.url) throw new Error("Discord did not return the uploaded proof attachment URL.");
+
+    await env.DB.prepare("UPDATE purchase_orders SET proof_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'")
+      .bind(uploadedImage.url,orderId).run();
+    const received = await env.DB.prepare("SELECT content FROM text_templates WHERE template_key='order_received'").first();
+    const receivedText = template(received?.content || "Pesanan {order_id} dari {user} sudah diterima.",{
+      user:`<@${order.buyer_id}>`,server:interaction.guild_id||"",product:order.product_name,price:rupiah(order.total_idr),order_id:orderId,roblox_username:order.roblox_username
+    });
+    await discordApi(`/channels/${order.ticket_channel_id}/messages`,env.DISCORD_BOT_TOKEN,{
+      method:"POST",body:JSON.stringify({content:receivedText,allowed_mentions:{parse:[]}})
+    });
+    await followup(env,interaction,{content:"Bukti pembayaran berhasil diunggah dan dikirim ke Buyer List. Tunggu verifikasi admin."});
+  } catch (error) {
+    await env.DB.prepare("UPDATE purchase_orders SET status='pending_payment',proof_url=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'").bind(orderId).run().catch(()=>{});
+    throw error;
+  }
 }
 async function processDone(env, interaction, orderId) {
   const user = interaction.member?.user || interaction.user || {};
@@ -179,7 +202,18 @@ export function handlePurchaseInteraction(env, interaction, ctx) {
   }
   if (type === 3 && customId.startsWith("purchase_proof:")) {
     const id=customId.split(":")[1];
-    ctx.waitUntil(processProof(env,interaction,id).catch(async e=>{console.error("Purchase proof failed",e);await followup(env,interaction,{content:"Gagal mengirim bukti pembayaran. Hubungi admin."}).catch(()=>{});}));
+    const user = interaction.member?.user || interaction.user || {};
+    const order = await env.DB.prepare("SELECT id,buyer_id,status FROM purchase_orders WHERE id=?").bind(id).first();
+    if (!order || String(order.buyer_id)!==String(user.id)) return Response.json(componentResponse("Pesanan tidak ditemukan atau bukan milikmu."));
+    if (order.status !== "pending_payment") return Response.json(componentResponse("Pesanan ini sudah mengirim bukti atau sudah diproses."));
+    return Response.json(proofUploadModal(id));
+  }
+  if (type === 5 && customId.startsWith("purchase_proof_modal:")) {
+    const id=customId.slice("purchase_proof_modal:".length);
+    ctx.waitUntil(processProofUpload(env,interaction,id).catch(async e=>{
+      console.error("Purchase proof modal upload failed",{orderId:id,message:String(e?.message||e)});
+      await followup(env,interaction,{content:"Gagal mengunggah bukti pembayaran. Coba ulangi sekali lagi atau hubungi admin."}).catch(()=>{});
+    }));
     return Response.json({type:5,data:{flags:64}});
   }
   if (type === 3 && customId.startsWith("purchase_done:")) {
