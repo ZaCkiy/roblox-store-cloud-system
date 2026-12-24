@@ -154,13 +154,13 @@ async function processSelect(env, interaction) {
   const storeImage=await setting(env,"payment_store_image","");
   const containerComponents=[];
   let imageUpload=null;
-  if(/^data:image\\/(png|jpeg|webp);base64,/.test(storeImage)){
+  if(/^data:image\/(png|jpeg|webp);base64,/.test(storeImage)){
     const mime=storeImage.slice(5,storeImage.indexOf(";")),filename=mime==="image/png"?"image-store.png":mime==="image/webp"?"image-store.webp":"image-store.jpg";
     const bytes=Uint8Array.from(atob(storeImage.slice(storeImage.indexOf(",")+1)),c=>c.charCodeAt(0));
     containerComponents.push({type:12,items:[{media:{url:"attachment://"+filename},description:"Image Store"}]});
     imageUpload={mime,filename,bytes};
   }
-  containerComponents.push({type:10,content:(text+"\\n"+breakdown).slice(0,4000)});
+  containerComponents.push({type:10,content:(text+"\n"+breakdown).slice(0,4000)});
   containerComponents.push({type:14,divider:true,spacing:1});
   containerComponents.push({type:10,content:methodsIntro.slice(0,4000)});
   containerComponents.push(...paymentRows);
