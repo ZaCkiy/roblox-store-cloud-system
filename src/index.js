@@ -154,11 +154,16 @@ async function handleDiscord(request, env) {
 
 export default {
   async fetch(request, env) {
-    const url = new URL(request.url);
-    if (url.pathname === "/discord/interactions" && request.method === "POST") return handleDiscord(request, env);
-    if (url.pathname.startsWith("/api/")) return adminApi(request, env, url);
-    if (url.pathname === "/health") return json({ok:true,service:"Roblox Store Cloud System"});
-    return env.ASSETS.fetch(request);
+    try {
+      const url = new URL(request.url);
+      if (url.pathname === "/discord/interactions" && request.method === "POST") return handleDiscord(request, env);
+      if (url.pathname.startsWith("/api/")) return await adminApi(request, env, url);
+      if (url.pathname === "/health") return json({ok:true,service:"Roblox Store Cloud System"});
+      return await env.ASSETS.fetch(request);
+    } catch (error) {
+      console.error("Worker request failed:", error);
+      return json({error:"Worker internal error", code:"WORKER_EXCEPTION"},500);
+    }
   },
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async()=>{
