@@ -53,20 +53,26 @@ async function showProductPicker(env, channelId, session, notice="") {
     await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:"Tidak ada produk tersedia saat ini."})});
     return;
   }
-  const lines=products.results.map(p=>{
+  const productRows=products.results.map(p=>{
     const afterProduct=Math.round(Number(p.price_idr)*(1-Number(p.discount_percent||0)/100));
     const finalPrice=Math.round(afterProduct*(1-Number(session.discount_percent||0)/100));
-    const productNote=Number(p.discount_percent)>0?"Harga normal "+rupiah(p.price_idr)+" → "+rupiah(afterProduct):"Harga "+rupiah(p.price_idr);
-    const codeNote=Number(session.discount_percent)>0?" → "+rupiah(finalPrice)+" (kode -"+session.discount_percent+"%)":"";
-    return "• **"+p.name+"**. "+productNote+codeNote+". Stok "+p.stock;
-  }).join("\n");
+    const price=rupiah(finalPrice).replace(/[^0-9.,]/g,"");
+    return {name:String(p.name||"Produk").replace(/[\\r\\n]/g," ").slice(0,28),price,stock:String(p.stock)};
+  });
+  const nameWidth=Math.max(7,...productRows.map(row=>row.name.length));
+  const priceWidth=Math.max(5,...productRows.map(row=>row.price.length));
+  const stockWidth=Math.max(4,...productRows.map(row=>row.stock.length));
+  const lines=[
+    "PRODUK".padEnd(nameWidth)+"   "+"HARGA".padStart(priceWidth)+"   "+"STOK".padStart(stockWidth),
+    ...productRows.map(row=>row.name.padEnd(nameWidth)+"   "+row.price.padStart(priceWidth)+"   "+row.stock.padStart(stockWidth))
+  ].join("\\n");
   const intro=notice || (session.discount_code ? "Kode **"+session.discount_code+"** aktif. Diskon kode "+session.discount_percent+"% diterapkan setelah diskon produk.\n\n" : "Pilih produk yang ingin dibeli. Kode diskon tidak digunakan.\n\n");
   const options=products.results.map(p=>{
     const afterProduct=Math.round(Number(p.price_idr)*(1-Number(p.discount_percent||0)/100));
     const finalPrice=Math.round(afterProduct*(1-Number(session.discount_percent||0)/100));
     return {label:p.name.slice(0,100),description:(rupiah(finalPrice)+" · Stok "+p.stock).slice(0,100),value:String(p.id)};
   });
-  await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:(intro+lines).slice(0,1900),components:[{type:1,components:[{type:3,custom_id:"purchase_product_select",placeholder:"Pilih produk",min_values:1,max_values:1,options}]}]})});
+  await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:(intro+"\\n\\`\\`\\`"+lines+"\\`\\`\\`").slice(0,1900),components:[{type:1,components:[{type:3,custom_id:"purchase_product_select",placeholder:"Pilih produk",min_values:1,max_values:1,options}]}]})});
 }
 async function processModal(env, interaction) {
   const values=(interaction.data?.components||[]).flatMap(row=>row.components||[]);
