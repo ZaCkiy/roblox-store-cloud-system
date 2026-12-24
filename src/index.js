@@ -48,7 +48,7 @@ async function adminApi(request, env, url) {
   }
   const session = await adminAuth(request, env);
   if (!session) return json({ error:"Sesi admin tidak valid." }, 401);
-  const ownerOnly = ["/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh"];
+  const ownerOnly = ["/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/discount-codes"];
   if (ownerOnly.some(path => url.pathname === path || url.pathname.startsWith(path + "/")) && !["owner","admin"].includes(session.role)) {
     return json({error:"Akses ditolak. Hanya owner/admin yang dapat mengubah konfigurasi ini."},403);
   }
@@ -132,8 +132,11 @@ async function adminApi(request, env, url) {
     const code=String(b.code||"").trim().toUpperCase();
     const percent=Number(b.discount_percent);
     const maxUses=b.max_uses===""||b.max_uses==null?null:Number(b.max_uses);
-    const starts=b.starts_at?new Date(b.starts_at).toISOString():null;
-    const expires=b.expires_at?new Date(b.expires_at).toISOString():null;
+    const startDate=b.starts_at?new Date(b.starts_at):null;
+    const endDate=b.expires_at?new Date(b.expires_at):null;
+    if((startDate&&!Number.isFinite(startDate.getTime()))||(endDate&&!Number.isFinite(endDate.getTime()))) return json({error:"Format masa berlaku tidak valid."},400);
+    const starts=startDate?startDate.toISOString():null;
+    const expires=endDate?endDate.toISOString():null;
     const ids=Array.isArray(b.product_ids)?[...new Set(b.product_ids.map(Number))]:[];
     if(!/^[A-Z0-9_-]{3,32}$/.test(code)||!Number.isFinite(percent)||percent<=0||percent>90) return json({error:"Kode 3-32 karakter (A-Z, angka, _ atau -) dan diskon 1-90% wajib diisi."},400);
     if(maxUses!==null&&(!Number.isSafeInteger(maxUses)||maxUses<1)) return json({error:"Batas penggunaan harus bilangan bulat minimal 1."},400);
