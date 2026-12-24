@@ -1,6 +1,6 @@
 import { verifyDiscordRequest, signSession, verifySessionCookie } from "./security.js";
 import { registerCommands, upsertDashboard } from "./discord.js";
-import { buildDashboardEmbed, dashboardData, runCommandAction, rupiah, syncMemberCount } from "./store.js";
+import { buildDashboardEmbed, dashboardData, rupiah, syncMemberCount } from "./store.js";
 import { verifyUserPassword } from "./users.js";
 import { handlePurchaseInteraction, purchaseModalResponse } from "./purchases.js";
 
@@ -48,7 +48,7 @@ async function adminApi(request, env, url) {
   }
   const session = await adminAuth(request, env);
   if (!session) return json({ error:"Sesi admin tidak valid." }, 401);
-  const ownerOnly = ["/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/discount-codes"];
+  const ownerOnly = ["/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes"];
   if (ownerOnly.some(path => url.pathname === path || url.pathname.startsWith(path + "/")) && !["owner","admin"].includes(session.role)) {
     return json({error:"Akses ditolak. Hanya owner/admin yang dapat mengubah konfigurasi ini."},403);
   }
@@ -62,11 +62,17 @@ async function adminApi(request, env, url) {
     const products = await env.DB.prepare("SELECT * FROM products ORDER BY id DESC").all();
     const discountCodes = await env.DB.prepare("SELECT dc.*, (SELECT GROUP_CONCAT(product_id) FROM discount_code_products WHERE code_id=dc.id) AS product_ids FROM discount_codes dc ORDER BY dc.id DESC").all();
     const admins = await env.DB.prepare("SELECT discord_id,label,created_at FROM store_admins ORDER BY created_at DESC").all();
+    const commands = await buildSlashCommands();
+    const commandNames = commands.map(command => command.name);
+    if (commandNames.length) {
+      const placeholders = commandNames.map(() => "?").join(",");
+      await env.DB.prepare("DELETE FROM command_permissions WHERE command_name NOT IN (" + placeholders + ")").bind(...commandNames).run();
+    }
     const permissions = await env.DB.prepare("SELECT * FROM command_permissions ORDER BY command_name").all();
     const templates = await env.DB.prepare("SELECT * FROM text_templates ORDER BY template_key").all();
     const transactions = await env.DB.prepare("SELECT * FROM transactions ORDER BY id DESC LIMIT 100").all();
+    const transactionPlayers = await env.DB.prepare("SELECT buyer_id,(SELECT buyer_name FROM transactions t2 WHERE t2.buyer_id=t1.buyer_id ORDER BY id DESC LIMIT 1) AS buyer_name,COUNT(*) AS tx_count FROM transactions t1 GROUP BY buyer_id ORDER BY MAX(id) DESC").all();
     const fields = await env.DB.prepare("SELECT * FROM dashboard_fields ORDER BY sort_order").all();
-    const commands = await buildSlashCommands();
     const integrations = {
       discordBotToken: Boolean(env.DISCORD_BOT_TOKEN),
       discordApplicationId: Boolean(env.DISCORD_APPLICATION_ID),
@@ -76,7 +82,7 @@ async function adminApi(request, env, url) {
       ticketChannel: Boolean(d.settings.ticket_channel_id),
       buyerListChannel: Boolean(d.settings.buyer_list_channel_id)
     };
-    return json({ data:d, products:products.results, discountCodes:discountCodes.results, commands, admins:admins.results, permissions:permissions.results, templates:templates.results, transactions:transactions.results, fields:fields.results, integrations });
+    return json({ data:d, products:products.results, discountCodes:discountCodes.results, commands, admins:admins.results, permissions:permissions.results, templates:templates.results, transactions:transactions.results, transactionPlayers:transactionPlayers.results, fields:fields.results, integrations });
   }
   if (url.pathname === "/api/settings" && request.method === "POST") {
     const b = await request.json();
@@ -169,7 +175,8 @@ async function adminApi(request, env, url) {
   }
   if (url.pathname === "/api/permissions" && request.method === "POST") {
     const b=await request.json();
-    if (!["sales","dashboard","tiket","historis","log"].includes(b.command_name) || !["everyone","admin","specific"].includes(b.access_type)) return json({error:"Permission tidak valid."},400);
+    const registeredCommands = await buildSlashCommands();
+    if (!registeredCommands.some(command => command.name === b.command_name) || !["everyone","admin","specific"].includes(b.access_type)) return json({error:"Permission tidak valid atau command tidak terdaftar di backend."},400);
     if (b.access_type === "specific" && (!Array.isArray(b.user_ids) || !b.user_ids.length || b.user_ids.some(x=>! /^\d{15,22}$/.test(String(x))))) return json({error:"Mode ID khusus membutuhkan Discord User ID valid."},400);
     if (Array.isArray(b.user_ids) && b.user_ids.length>50) return json({error:"Maksimal 50 Discord User ID."},400);
     const ids=Array.isArray(b.user_ids)?[...new Set(b.user_ids.map(String))]:[];
@@ -200,6 +207,27 @@ async function adminApi(request, env, url) {
   if (url.pathname === "/api/dashboard/refresh" && request.method === "POST") {
     const result = await upsertDashboard(env, await buildDashboardEmbed(env));
     return json({ok:true,message_id:result.id});
+  }
+  if (url.pathname === "/api/dashboard/reset" && request.method === "POST") {
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('dashboard_reset_at',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP"),
+      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('operational_status','OPEN',CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value='OPEN',updated_at=CURRENT_TIMESTAMP")
+    ]);
+    const result = await upsertDashboard(env, await buildDashboardEmbed(env));
+    return json({ok:true,message_id:result.id});
+  }
+  if (url.pathname === "/api/transactions/reset" && request.method === "DELETE") {
+    const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM transactions").first();
+    await env.DB.prepare("DELETE FROM transactions").run();
+    await upsertDashboard(env, await buildDashboardEmbed(env));
+    return json({ok:true,deleted:Number(count?.n||0)});
+  }
+  if (url.pathname === "/api/transactions/player" && request.method === "DELETE") {
+    const buyerId = String(url.searchParams.get("buyer_id") || "").trim();
+    if (!/^\d{15,22}$/.test(buyerId)) return json({error:"Discord User ID player tidak valid."},400);
+    const result = await env.DB.prepare("DELETE FROM transactions WHERE buyer_id=?").bind(buyerId).run();
+    await upsertDashboard(env, await buildDashboardEmbed(env));
+    return json({ok:true,deleted:Number(result.meta?.changes||0),buyer_id:buyerId});
   }
   if (url.pathname === "/api/transactions" && request.method === "POST") {
     const b = await request.json();
@@ -233,7 +261,6 @@ async function adminApi(request, env, url) {
 
 async function buildSlashCommands() {
   return [
-    {type:1,name:"sales",description:"Ringkasan penjualan"},
     {type:1,name:"dashboard",description:"Perbarui dashboard toko"},
     {type:1,name:"tiket",description:"Buat tiket pembelian"},
     {type:1,name:"historis",description:"Lihat riwayat pembelianmu"},
@@ -245,7 +272,17 @@ async function buildSlashCommands() {
       {type:3,name:"berakhir",description:"Tanggal berakhir, format YYYY-MM-DD (opsional)",required:false},
       {type:4,name:"batas_penggunaan",description:"Maksimal jumlah penggunaan (opsional)",required:false,min_value:1,max_value:2147483647}
     ]},
-    {type:1,name:"dellcode",description:"Lihat dan nonaktifkan kode diskon aktif"}
+    {type:1,name:"dell",description:"Reset kode, dashboard, log, historis, atau tiket",options:[
+      {type:1,name:"code",description:"Lihat dan nonaktifkan kode diskon aktif"},
+      {type:1,name:"dashboard",description:"Reset statistik dashboard ke nol"},
+      {type:1,name:"log",description:"Hapus seluruh log transaksi"},
+      {type:2,name:"historis",description:"Kelola historis transaksi player",options:[
+        {type:1,name:"player",description:"Hapus historis satu player",options:[
+          {type:6,name:"targetplayer",description:"Player yang historisnya akan dihapus",required:true}
+        ]}
+      ]},
+      {type:1,name:"tiket",description:"Tidak ada fungsi"}
+    ]}
   ];
 }
 
@@ -256,7 +293,7 @@ async function handleDiscord(request, env, ctx) {
   if (interaction.type === 1) return json({type:1});
   const purchaseResponse = await handlePurchaseInteraction(env, interaction, ctx);
   if (purchaseResponse) return purchaseResponse;
-  if (interaction.type === 3 && interaction.data?.custom_id === "dellcode_select") {
+  if (interaction.type === 3 && interaction.data?.custom_id === "dell_code_select") {
     const member = interaction.member?.user || interaction.user || {};
     const userId = member.id;
     const adminRow = await env.DB.prepare("SELECT discord_id FROM store_admins WHERE discord_id=?").bind(userId).first().catch(()=>null);
@@ -279,10 +316,7 @@ async function handleDiscord(request, env, ctx) {
   const permission = await env.DB.prepare("SELECT access_type,user_ids FROM command_permissions WHERE command_name=?").bind(name).first().catch(()=>null);
   const allowedIds = (()=>{try{return JSON.parse(permission?.user_ids||"[]")}catch{return []}})();
   const accessType = permission?.access_type || ((name === "tiket" || name === "historis") ? "everyone" : "admin");
-  const allowed = (accessType === "everyone") ||
-    (accessType === "admin" && isAdmin) ||
-    (accessType === "specific" && (isAdmin || allowedIds.includes(userId))) ||
-    (!permission && (name === "sales" ? isAdmin : name === "dashboard" || name === "log" || name === "createcode" || name === "dellcode" ? isAdmin : false));
+  const allowed = isAdmin || accessType === "everyone" || (accessType === "specific" && allowedIds.includes(userId));
   if (!allowed) return json({type:4,data:{content:"Gagal. Kamu tidak memiliki izin untuk menggunakan command ini.",flags:64}});
   if (name === "createcode") {
     const getOption = key => options.find(option => option.name === key)?.value;
@@ -327,21 +361,45 @@ async function handleDiscord(request, env, ctx) {
     ].join("\n");
     return json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
   }
-  if (name === "dellcode") {
-    const result = await env.DB.prepare("SELECT id,code,discount_percent,starts_at,expires_at,max_uses,used_count FROM discount_codes WHERE active=1 ORDER BY created_at DESC LIMIT 25").all();
-    const codes = result.results || [];
-    if (!codes.length) return json({type:4,data:{content:"Tidak ada kode diskon yang aktif.",flags:64}});
-    const lines = codes.map((item,index)=>String(index+1)+". **"+item.code+"** · "+item.discount_percent+"% · "+(item.used_count||0)+"/"+(item.max_uses===null?"∞":item.max_uses)+" penggunaan");
-    const options = codes.map(item=>({label:item.code,value:String(item.id),description:String(item.discount_percent)+"% diskon"}));
-    return json({type:4,data:{content:"**Kode diskon aktif**\n"+lines.join("\n")+"\n\nPilih kode di bawah untuk menonaktifkannya.",flags:64,components:[{type:1,components:[{type:3,custom_id:"dellcode_select",placeholder:"Pilih kode yang ingin dinonaktifkan",min_values:1,max_values:1,options}]}]}});
+  if (name === "dell") {
+    const action = options[0];
+    if (!action) return json({type:4,data:{content:"Pilih subcommand /dell yang ingin dijalankan.",flags:64}});
+    if (action.name === "code") {
+      const result = await env.DB.prepare("SELECT id,code,discount_percent,max_uses,used_count FROM discount_codes WHERE active=1 ORDER BY created_at DESC LIMIT 25").all();
+      const codes = result.results || [];
+      if (!codes.length) return json({type:4,data:{content:"Tidak ada kode diskon yang aktif.",flags:64}});
+      const lines = codes.map((item,index)=>String(index+1)+". **"+item.code+"** · "+item.discount_percent+"% · "+(item.used_count||0)+"/"+(item.max_uses===null?"∞":item.max_uses)+" penggunaan");
+      const selectOptions = codes.map(item=>({label:item.code,value:String(item.id),description:String(item.discount_percent)+"% diskon"}));
+      return json({type:4,data:{content:"**Kode diskon aktif**\n"+lines.join("\n")+"\n\nPilih kode yang ingin dinonaktifkan.",flags:64,components:[{type:1,components:[{type:3,custom_id:"dell_code_select",placeholder:"Pilih kode diskon",min_values:1,max_values:1,options:selectOptions}]}]}});
+    }
+    if (action.name === "dashboard") {
+      await env.DB.batch([
+        env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('dashboard_reset_at',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP"),
+        env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('operational_status','OPEN',CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value='OPEN',updated_at=CURRENT_TIMESTAMP")
+      ]);
+      await upsertDashboard(env, await buildDashboardEmbed(env));
+      return json({type:4,data:{content:"Statistik dashboard berhasil direset ke nol. Status toko dikembalikan ke OPEN. Riwayat transaksi asli tetap tersimpan.",flags:64}});
+    }
+    if (action.name === "log") {
+      const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM transactions").first();
+      await env.DB.prepare("DELETE FROM transactions").run();
+      await upsertDashboard(env, await buildDashboardEmbed(env));
+      return json({type:4,data:{content:"Seluruh log transaksi berhasil direset. "+Number(count?.n||0)+" catatan dihapus.",flags:64}});
+    }
+    if (action.name === "historis") {
+      const playerAction = action.options?.[0];
+      const targetId = String(playerAction?.options?.find(option=>option.name==="targetplayer")?.value || "");
+      if (playerAction?.name !== "player" || !/^\\d{15,22}$/.test(targetId)) return json({type:4,data:{content:"Pilih targetplayer yang valid.",flags:64}});
+      const result = await env.DB.prepare("DELETE FROM transactions WHERE buyer_id=?").bind(targetId).run();
+      await upsertDashboard(env, await buildDashboardEmbed(env));
+      return json({type:4,data:{content:"Historis transaksi <@"+targetId+"> berhasil dihapus. "+Number(result.meta?.changes||0)+" catatan dihapus.",flags:64,allowed_mentions:{parse:[]}}});
+    }
+    if (action.name === "tiket") return json({type:4,data:{content:"null",flags:64}});
+    return json({type:4,data:{content:"Subcommand /dell tidak dikenal.",flags:64}});
   }
   if (name === "dashboard") {
     await upsertDashboard(env, await buildDashboardEmbed(env));
     return json({type:4,data:{content:"Dashboard Discord diperbarui.",flags:64}});
-  }
-  if (name === "sales") {
-    const content = await runCommandAction(env,"sales_summary");
-    return json({type:4,data:{content,allowed_mentions:{parse:[]}}});
   }
   if (name === "historis") {
     const rows = await env.DB.prepare("SELECT product_name,quantity,amount_idr,status,created_at FROM transactions WHERE buyer_id=? ORDER BY id DESC LIMIT 10").bind(userId).all();
