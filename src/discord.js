@@ -28,7 +28,7 @@ export async function registerCommands(env, commands) {
   }
   // Remove only this application's known store commands from global scope. Preserve unrelated global commands.
   const globalCommands = await discordApi(`/applications/${env.DISCORD_APPLICATION_ID}/commands`, env.DISCORD_BOT_TOKEN);
-  const managedNames = new Set(["sales","dashboard","tiket","historis","log","trx","topbuyer","stock"]);
+  const managedNames = new Set(["sales","dashboard","tiket","historis","log","trx","topbuyer","stock","dell"]);
   const retainedGlobal = (globalCommands || []).filter(command => !managedNames.has(command.name));
   if (retainedGlobal.length !== (globalCommands || []).length) {
     await discordApi(`/applications/${env.DISCORD_APPLICATION_ID}/commands`, env.DISCORD_BOT_TOKEN, { method: "PUT", body: JSON.stringify(retainedGlobal) });
