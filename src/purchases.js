@@ -78,7 +78,8 @@ async function processProof(env, interaction, orderId) {
   if (!attachment) return followup(env,interaction,{content:"Bukti pembayaran belum ditemukan. Upload screenshot gambar di thread ini, lalu tekan tombol Kirim Bukti Pembayaran."});
   const buyerChannel = await setting(env,"buyer_list_channel_id");
   if (!/^\d{15,22}$/.test(buyerChannel)) return followup(env,interaction,{content:"Buyer List Channel belum dikonfigurasi admin. Hubungi admin toko."});
-  await env.DB.prepare("UPDATE purchase_orders SET status='proof_submitted',proof_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending_payment'").bind(attachment.url,orderId).run();
+  const submitted = await env.DB.prepare("UPDATE purchase_orders SET status='proof_submitted',proof_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending_payment'").bind(attachment.url,orderId).run();
+  if (Number(submitted.meta?.changes || 0)!==1) return followup(env,interaction,{content:"Bukti pesanan ini sudah dikirim sebelumnya."});
   const payload = {
     embeds:[{title:`Bukti Pembayaran #${orderId}`,color:0x5865F2,fields:[
       {name:"Pembeli",value:`${order.buyer_name} (<@${order.buyer_id}>)`,inline:true},
@@ -102,7 +103,7 @@ async function processDone(env, interaction, orderId) {
   if (!order) return followup(env,interaction,{content:"Pesanan tidak ditemukan."});
   if (order.status !== "proof_submitted") return followup(env,interaction,{content:"Pesanan ini sudah diproses atau belum memiliki bukti pembayaran."});
   const result = await env.DB.batch([
-    env.DB.prepare("UPDATE products SET stock=stock-1 WHERE id=? AND active=1 AND stock>=1").bind(order.product_id),
+    env.DB.prepare("UPDATE products SET stock=stock-1 WHERE id=? AND active=1 AND stock>=1 AND EXISTS(SELECT 1 FROM purchase_orders WHERE id=? AND status='proof_submitted') AND NOT EXISTS(SELECT 1 FROM transactions WHERE order_id=?)").bind(order.product_id,orderId,orderId),
     env.DB.prepare("INSERT INTO transactions(buyer_id,buyer_name,product_id,product_name,quantity,amount_idr,status,staff_id,note,roblox_username,proof_url,ticket_channel_id,completed_by,completed_at,order_id) SELECT buyer_id,buyer_name,product_id,product_name,quantity,total_idr,'completed',?,?,roblox_username,proof_url,ticket_channel_id,?,CURRENT_TIMESTAMP,id FROM purchase_orders WHERE id=? AND status='proof_submitted' AND changes()=1")
       .bind(user.id,`Order ${orderId}`,user.id,orderId),
     env.DB.prepare("UPDATE purchase_orders SET status='completed',completed_by=?,completed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP,transaction_id=(SELECT id FROM transactions WHERE order_id=?) WHERE id=? AND status='proof_submitted' AND EXISTS(SELECT 1 FROM transactions WHERE order_id=?)")
