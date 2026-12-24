@@ -27,14 +27,14 @@ jobs:
           }
 
           const salt = randomBytes(16);
-          const hash = pbkdf2Sync(password, salt, 310000, 32, 'sha256');
+          const hash = pbkdf2Sync(password, salt, 100000, 32, 'sha256');
 
           const record = {
             username: 'jackiy',
             role: 'owner',
             active: true,
             algorithm: 'PBKDF2-SHA256',
-            iterations: 310000,
+            iterations: 100000,
             salt: salt.toString('base64'),
             passwordHash: hash.toString('base64')
           };
@@ -59,7 +59,7 @@ jobs:
             `    passwordHash: "${record.passwordHash}"`,
             '  }',
             ']'
-          ].join('\\n');
+          ].join('\n');
 
           source = source.slice(0, start) + object + source.slice(end + 1);
           writeFileSync(file, source);
