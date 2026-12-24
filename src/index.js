@@ -279,7 +279,7 @@ async function handleDiscord(request, env, ctx) {
     const maxUses = maxUsesRaw === undefined ? null : Number(maxUsesRaw);
     const parseDate = (value, endOfDay=false) => {
       if (!value) return null;
-      if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return undefined;
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return undefined;
       const date = new Date(value + (endOfDay ? "T23:59:59.999+07:00" : "T00:00:00.000+07:00"));
       return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10) === value ? date.toISOString() : undefined;
     };
@@ -312,13 +312,13 @@ async function handleDiscord(request, env, ctx) {
     const limitLabel = maxUses === null ? "Tidak dibatasi" : String(maxUses) + " kali";
     const content = [
       "Kode diskon berhasil dibuat.",
-      "**Kode:** \`" + code + "\`",
+      "**Kode:** **" + code + "**",
       "**Diskon:** " + percent + "%",
       "**Mulai berlaku:** " + dateLabel(startsAt),
       "**Berakhir:** " + dateLabel(expiresAt),
       "**Batas penggunaan:** " + limitLabel,
       "Kode berlaku untuk semua produk. Pembeli dapat memasukkannya saat membuat tiket."
-    ].join("\\n");
+    ].join("\n");
     return json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
   }
   if (name === "dashboard") {
