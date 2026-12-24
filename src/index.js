@@ -1,6 +1,6 @@
 import { verifyDiscordRequest, signSession, verifySessionCookie } from "./security.js";
 import { registerCommands, upsertDashboard } from "./discord.js";
-import { buildDashboardEmbed, dashboardData, runCommandAction, rupiah } from "./store.js";
+import { buildDashboardEmbed, dashboardData, runCommandAction, rupiah, syncMemberCount } from "./store.js";
 import { verifyUserPassword } from "./users.js";
 
 const json = (data, status=200, headers={}) => new Response(JSON.stringify(data), {
@@ -35,7 +35,7 @@ async function adminApi(request, env, url) {
   }
   if (!await adminAuth(request, env)) return json({ error:"Sesi admin tidak valid." }, 401);
 
-  if (url.pathname === "/api/overview" && request.method === "GET") {
+  if (url.pathname === "/api/members/sync" && request.method === "POST") {\n    const result = await syncMemberCount(env, true);\n    return json(result, result.ok ? 200 : 502);\n  }\n  if (url.pathname === "/api/overview" && request.method === "GET") {
     const d = await dashboardData(env);
     const products = await env.DB.prepare("SELECT * FROM products ORDER BY id DESC").all();
     const commands = await env.DB.prepare("SELECT * FROM command_configs ORDER BY id DESC").all();
