@@ -1,0 +1,32 @@
+// Account records are intentionally stored as PBKDF2 hashes, never plaintext passwords.
+// To add staff, generate a new salt/hash with: npm run user:hash -- <username> <password> <role>
+export const USERS = [
+  {
+    username: "jackiy",
+    role: "owner",
+    active: true,
+    algorithm: "PBKDF2-SHA256",
+    iterations: 310000,
+    salt: "KeceNrraQ7oz5SF35UHLmg==",
+    passwordHash: "koHJ8L6zzY9pU0g8lswdE3CRAPFsw1t/aUvcvSb7ln4="
+  }
+];
+
+export async function verifyUserPassword(username, password) {
+  if (typeof username !== "string" || typeof password !== "string") return null;
+  const normalized = username.trim().toLowerCase();
+  const user = USERS.find(u => u.active && u.username.toLowerCase() === normalized);
+  if (!user || user.algorithm !== "PBKDF2-SHA256") return null;
+  const key = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits({
+    name: "PBKDF2",
+    salt: Uint8Array.from(atob(user.salt), c => c.charCodeAt(0)),
+    iterations: user.iterations,
+    hash: "SHA-256"
+  }, key, 256);
+  const actual = btoa(String.fromCharCode(...new Uint8Array(bits)));
+  if (actual.length !== user.passwordHash.length) return null;
+  let diff = 0;
+  for (let i = 0; i < actual.length; i++) diff |= actual.charCodeAt(i) ^ user.passwordHash.charCodeAt(i);
+  return diff === 0 ? { username: user.username, role: user.role } : null;
+}
