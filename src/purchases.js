@@ -151,11 +151,11 @@ async function processSelect(env, interaction) {
   if(configuredMethods.length){for(const method of configuredMethods){const rawLabel=String(method.label||method.name||"Metode");const tokenEnd=rawLabel.startsWith("{:")?rawLabel.indexOf(":}"): -1;const iconName=tokenEnd>2?rawLabel.slice(2,tokenEnd):"";const match=tokenEnd>2&&/^[A-Za-z0-9_-]{1,32}$/.test(iconName)?[null,iconName,rawLabel.slice(tokenEnd+2).trim()]:null;const label=(match?(match[2]||method.name):method.label||method.name||"Metode").trim().slice(0,80)||String(method.name).slice(0,80);const button={type:2,style:1,label,custom_id:"payment_method_custom:"+method.id+":"+orderId};if(match){const emoji=await paymentEmoji(env,String(match[1]).toUpperCase());if(emoji?.id)button.emoji=emoji;}paymentButtons.push(button);}}
 
   const paymentRows=[];for(let i=0;i<paymentButtons.length;i+=5)paymentRows.push({type:1,components:paymentButtons.slice(i,i+5)});
-  const paymentDescription=(text+"\\n"+breakdown+"\\n\\n"+methodsIntro).slice(0,4000);
+  const paymentDescription=(text+"\n"+breakdown+"\n\n"+methodsIntro).slice(0,4000);
   const paymentEmbeds=[];
   const storeImage=await setting(env,"payment_store_image","");
   let imageUpload=null;
-  if(/^data:image\\/(png|jpeg|webp);base64,/.test(storeImage)){
+  if(/^data:image\/(png|jpeg|webp);base64,/.test(storeImage)){
     const mime=storeImage.slice(5,storeImage.indexOf(";")),filename=mime==="image/png"?"image-store.png":mime==="image/webp"?"image-store.webp":"image-store.jpg";
     const bytes=Uint8Array.from(atob(storeImage.slice(storeImage.indexOf(",")+1)),c=>c.charCodeAt(0));
     paymentEmbeds.push({image:{url:"attachment://"+filename}});
