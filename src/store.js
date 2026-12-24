@@ -50,15 +50,18 @@ export async function syncMemberCount(env, force = false) {
 
 export async function dashboardData(env) {
   await syncMemberCount(env);
-  const [tx, revenue, sold, top, fields, settings] = await Promise.all([
-    env.DB.prepare("SELECT COUNT(*) AS n FROM transactions WHERE status='completed'").first(),
-    env.DB.prepare("SELECT COALESCE(SUM(amount_idr),0) AS n FROM transactions WHERE status='completed'").first(),
-    env.DB.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM transactions WHERE status='completed'").first(),
-    env.DB.prepare("SELECT buyer_id,buyer_name,SUM(amount_idr) AS total FROM transactions WHERE status='completed' GROUP BY buyer_id ORDER BY total DESC LIMIT 25").all(),
-    env.DB.prepare("SELECT field_key,label,enabled FROM dashboard_fields WHERE enabled=1 ORDER BY sort_order").all(),
-    env.DB.prepare("SELECT key,value FROM settings").all()
-  ]);
+  const settings = await env.DB.prepare("SELECT key,value FROM settings").all();
   const settingMap = Object.fromEntries(settings.results.map(x => [x.key, x.value]));
+  const resetAt = settingMap.dashboard_reset_at || "";
+  const completedFilter = "status='completed'" + (resetAt ? " AND created_at > ?" : "");
+  const bindSince = query => resetAt ? query.bind(resetAt) : query;
+  const [tx, revenue, sold, top, fields] = await Promise.all([
+    bindSince(env.DB.prepare("SELECT COUNT(*) AS n FROM transactions WHERE " + completedFilter)).first(),
+    bindSince(env.DB.prepare("SELECT COALESCE(SUM(amount_idr),0) AS n FROM transactions WHERE " + completedFilter)).first(),
+    bindSince(env.DB.prepare("SELECT COALESCE(SUM(quantity),0) AS n FROM transactions WHERE " + completedFilter)).first(),
+    bindSince(env.DB.prepare("SELECT buyer_id,buyer_name,SUM(amount_idr) AS total FROM transactions WHERE " + completedFilter + " GROUP BY buyer_id ORDER BY total DESC LIMIT 25")).all(),
+    env.DB.prepare("SELECT field_key,label,enabled FROM dashboard_fields WHERE enabled=1 ORDER BY sort_order").all()
+  ]);
   const topLimit = Math.min(25, Math.max(1, Number(settingMap.top_buyer_limit || 5)));
   return { tx: tx.n, revenue: revenue.n, sold: sold.n, top: top.results.slice(0, topLimit), fields: fields.results, settings: settingMap };
 }
