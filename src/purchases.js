@@ -95,7 +95,12 @@ async function processSelect(env, interaction) {
   let coupon={ok:true,code:"",percent:0};
   if(session.discount_code) {
     coupon=await validDiscountCode(env,session.discount_code);
-    if(!coupon.ok) return followup(env,interaction,{content:coupon.error+" Masukkan kode lain atau lanjut tanpa kode."});
+    if(!coupon.ok) {
+      await env.DB.prepare("UPDATE purchase_sessions SET discount_code='',discount_percent=0 WHERE ticket_channel_id=? AND buyer_id=?")
+        .bind(channelId, session.buyer_id).run();
+      await showProductPicker(env,channelId,{...session,discount_code:"",discount_percent:0},coupon.error+" Promo sudah tidak berlaku. Harga diperbarui tanpa kode.");
+      return followup(env,interaction,{content:coupon.error+" Promo dihapus dari sesi. Silakan pilih ulang produk dengan harga terbaru."});
+    }
     const restricted=await env.DB.prepare("SELECT 1 FROM discount_code_products WHERE code_id=? LIMIT 1").bind(coupon.id).first();
     const allowed=await env.DB.prepare("SELECT 1 FROM discount_code_products WHERE code_id=? AND product_id=?").bind(coupon.id,productId).first();
     if(restricted&&!allowed) return followup(env,interaction,{content:"Kode diskon ini tidak berlaku untuk produk yang dipilih. Pilih produk lain."});
