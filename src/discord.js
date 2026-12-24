@@ -1,12 +1,21 @@
 const API = "https://discord.com/api/v10";
 
 export async function discordApi(path, token, options = {}) {
+  if (!token) throw new Error("DISCORD_BOT_TOKEN belum dikonfigurasi pada Cloudflare Worker.");
   const response = await fetch(`${API}${path}`, {
     ...options,
     headers: { Authorization: `Bot ${token}`, "Content-Type": "application/json", ...(options.headers || {}) }
   });
   const body = await response.text();
-  if (!response.ok) throw new Error(`Discord API ${response.status}: ${body.slice(0, 400)}`);
+  if (!response.ok) {
+    console.error("Discord API request failed", {
+      method: options.method || "GET",
+      path,
+      status: response.status,
+      response: body.slice(0, 1000)
+    });
+    throw new Error(`Discord API ${response.status}: ${body.slice(0, 400)}`);
+  }
   return body ? JSON.parse(body) : null;
 }
 
