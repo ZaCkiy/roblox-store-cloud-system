@@ -58,14 +58,14 @@ jobs:
             `    salt: "${record.salt}",`,
             `    passwordHash: "${record.passwordHash}"`,
             '  }'
-          ].join('\\n');
+          ].join('\n');
 
           const source = readFileSync('src/users.js', 'utf8');
           const start = source.indexOf('export const USERS = [');
           const end = source.indexOf('];', start);
           if (start < 0 || end < 0) throw new Error('Struktur USERS di src/users.js tidak ditemukan.');
 
-          const replacement = 'export const USERS = [\\n' + records.map(format).join(',\\n') + '\\n]';
+          const replacement = 'export const USERS = [\n' + records.map(format).join(',\n') + '\n]';
           writeFileSync('src/users.js', source.slice(0, start) + replacement + source.slice(end + 1));
           NODE
 
