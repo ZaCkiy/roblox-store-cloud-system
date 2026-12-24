@@ -66,7 +66,16 @@ async function adminApi(request, env, url) {
     const transactions = await env.DB.prepare("SELECT * FROM transactions ORDER BY id DESC LIMIT 100").all();
     const fields = await env.DB.prepare("SELECT * FROM dashboard_fields ORDER BY sort_order").all();
     const commands = await buildSlashCommands();
-    return json({ data:d, products:products.results, commands, admins:admins.results, permissions:permissions.results, templates:templates.results, transactions:transactions.results, fields:fields.results });
+    const integrations = {
+      discordBotToken: Boolean(env.DISCORD_BOT_TOKEN),
+      discordApplicationId: Boolean(env.DISCORD_APPLICATION_ID),
+      discordPublicKey: Boolean(env.DISCORD_PUBLIC_KEY),
+      discordGuildId: Boolean(env.DISCORD_GUILD_ID),
+      dashboardChannel: Boolean(d.settings.dashboard_channel_id),
+      ticketChannel: Boolean(d.settings.ticket_channel_id),
+      buyerListChannel: Boolean(d.settings.buyer_list_channel_id)
+    };
+    return json({ data:d, products:products.results, commands, admins:admins.results, permissions:permissions.results, templates:templates.results, transactions:transactions.results, fields:fields.results, integrations });
   }
   if (url.pathname === "/api/settings" && request.method === "POST") {
     const b = await request.json();
