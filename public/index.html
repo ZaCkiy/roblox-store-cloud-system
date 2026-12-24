@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="id">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Roblox Store Admin</title>
+<style>
+:root{color-scheme:dark;--bg:#0d111b;--panel:#151c2b;--line:#29354b;--text:#edf2ff;--muted:#9aa8c0;--accent:#778bff}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px Inter,system-ui,sans-serif}
+main{max-width:1080px;margin:auto;padding:28px 18px}header{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:24px}
+h1{font-size:24px;margin:0}h2{font-size:17px;margin:0 0 16px}.muted{color:var(--muted);font-size:13px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:18px;margin:14px 0}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+label{display:block;font-size:13px;color:var(--muted);margin:12px 0 6px}
+input,select{width:100%;background:#0e1522;border:1px solid var(--line);border-radius:8px;color:var(--text);padding:11px}
+button{background:var(--accent);border:0;border-radius:8px;color:white;padding:10px 14px;font-weight:650;cursor:pointer}
+button.secondary{background:#29354b}button.danger{background:#a13d55}
+.row{display:flex;gap:9px;align-items:center;flex-wrap:wrap}.tabs{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0}
+.tab{background:#202b40}.tab.active{background:var(--accent)}.hidden{display:none!important}
+.item{padding:12px 0;border-bottom:1px solid var(--line)}.item:last-child{border:0}
+.check{display:flex;align-items:center;gap:9px}.check input{width:auto}
+#login{max-width:400px;margin:12vh auto}.status{margin:12px 0;color:#9ee6bd;min-height:20px}
+</style></head>
+<body>
+<main>
+<section id="login" class="card">
+<h1>Roblox Store Admin</h1><p class="muted">Login menggunakan akun yang terdaftar di modul akun.</p>
+<label>Username</label><input id="username" autocomplete="username">
+<label>Password</label><input id="password" type="password" autocomplete="current-password">
+<div class="row" style="margin-top:14px"><button onclick="login()">Login</button></div><div id="loginMsg" class="status"></div>
+</section>
+<section id="app" class="hidden">
+<header><div><h1>Roblox Store Control Panel</h1><div class="muted">Pengaturan bot dan dashboard Discord</div></div><button class="secondary" onclick="logout()">Logout</button></header>
+<div class="tabs">
+<button class="tab active" data-tab="dashboard" onclick="tab('dashboard')">Dashboard</button>
+<button class="tab" data-tab="commands" onclick="tab('commands')">Command Builder</button>
+<button class="tab" data-tab="products" onclick="tab('products')">Produk</button>
+<button class="tab" data-tab="transactions" onclick="tab('transactions')">Input Transaksi</button>
+</div>
+<div id="notice" class="status"></div>
+<section id="panel-dashboard">
+<div class="card"><h2>Konten Dashboard Discord</h2><div class="grid">
+<div><label>Nama toko</label><input id="store_name"></div><div><label>Judul Embed</label><input id="dashboard_title"></div>
+<div><label>Channel ID dashboard</label><input id="dashboard_channel_id" placeholder="Discord channel ID"></div><div><label>Warna Embed (hex)</label><input id="dashboard_color" placeholder="5865F2"></div>
+<div><label>Status toko</label><select id="operational_status"><option>OPEN</option><option>CLOSED</option><option>BREAK</option></select></div>
+</div><h2 style="margin-top:20px">Informasi yang ditampilkan</h2><div id="fields"></div>
+<div class="row" style="margin-top:14px"><button onclick="saveSettings()">Simpan Pengaturan</button><button class="secondary" onclick="refreshDashboard()">Update Dashboard Discord</button></div></div>
+<div class="card"><h2>Ringkasan saat ini</h2><div id="overview" class="muted">Memuat...</div></div>
+</section>
+<section id="panel-commands" class="hidden">
+<div class="card"><h2>Command Builder</h2><p class="muted">Command dibuat dari aksi aman yang sudah tersedia. Setelah disimpan, tekan Sync Commands agar command muncul di Discord.</p>
+<div class="grid"><div><label>Nama command (tanpa /)</label><input id="cmd_name" placeholder="contoh: omzet"></div><div><label>Deskripsi</label><input id="cmd_desc" maxlength="100" placeholder="Melihat omzet toko"></div>
+<div><label>Aksi</label><select id="cmd_action"><option value="sales_summary">Ringkasan penjualan</option><option value="top_buyers">Top Buyer</option><option value="stock_list">Daftar stok</option><option value="dashboard_refresh">Refresh dashboard</option></select></div>
+<div><label>Akses</label><select id="cmd_staff"><option value="0">Semua anggota</option><option value="1">Staff/admin saja</option></select></div></div>
+<div class="row" style="margin-top:14px"><button onclick="saveCommand()">Simpan Command</button><button class="secondary" onclick="syncCommands()">Sync Commands ke Discord</button></div>
+<div id="commandsList"></div></div></section>
+<section id="panel-products" class="hidden"><div class="card"><h2>Produk & Stok</h2><div class="grid"><div><label>Nama produk</label><input id="product_name"></div><div><label>Kategori</label><input id="product_category" value="Robux"></div><div><label>Harga IDR</label><input id="product_price" type="number" min="0"></div><div><label>Stok</label><input id="product_stock" type="number" min="0"></div></div><button style="margin-top:14px" onclick="saveProduct()">Simpan Produk</button><div id="productsList"></div></div></section>
+<section id="panel-transactions" class="hidden"><div class="card"><h2>Catat Transaksi Manual</h2><div class="grid"><div><label>Discord User ID pembeli</label><input id="buyer_id"></div><div><label>Nama pembeli</label><input id="buyer_name"></div><div><label>Produk</label><input id="trx_product"></div><div><label>Jumlah</label><input id="trx_quantity" type="number" value="1" min="1"></div><div><label>Total pembayaran (IDR)</label><input id="trx_amount" type="number" min="0"></div><div><label>Catatan</label><input id="trx_note"></div></div><button style="margin-top:14px" onclick="saveTransaction()">Simpan Transaksi & Update Discord</button></div></section>
+</section></main>
+<script>
+const $=id=>document.getElementById(id);
+async function api(path,method="GET",body){const r=await fetch(path,{method,headers:{"content-type":"application/json"},body:body?JSON.stringify(body):undefined});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request gagal");return d}
+function msg(t){$("notice").textContent=t}
+async function login(){try{await api("/api/login","POST",{username:$("username").value,password:$("password").value});$("login").classList.add("hidden");$("app").classList.remove("hidden");await load()}catch(e){$("loginMsg").textContent=e.message}}
+async function logout(){await api("/api/logout","POST",{});location.reload()}
+function tab(name){document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x.dataset.tab===name));["dashboard","commands","products","transactions"].forEach(x=>$("panel-"+x).classList.toggle("hidden",x!==name))}
+async function load(){try{const d=await api("/api/overview");const s=d.data.settings;["store_name","dashboard_title","dashboard_channel_id","dashboard_color","operational_status"].forEach(k=>$(k).value=s[k]||"");$("overview").textContent=`Transaksi: ${d.data.tx} · Omzet: Rp${Number(d.data.revenue).toLocaleString("id-ID")} · Produk terjual: ${d.data.sold}`;$("fields").innerHTML=d.fields.map(f=>`<div class="item"><label class="check"><input type="checkbox" data-field="${f.field_key}" ${f.enabled?"checked":""}> ${f.label}</label></div>`).join("");$("commandsList").innerHTML="<h2>Command aktif</h2>"+d.commands.map(c=>`<div class="item">/${c.name} · ${c.description} · ${c.action} ${c.enabled?"":"(nonaktif)"}</div>`).join("");$("productsList").innerHTML="<h2>Produk</h2>"+d.products.map(p=>`<div class="item">${p.name} · ${p.stock} stok · Rp${Number(p.price_idr).toLocaleString("id-ID")}</div>`).join("")}catch(e){msg(e.message)}}
+async function saveSettings(){try{const b={};["store_name","dashboard_title","dashboard_channel_id","dashboard_color","operational_status"].forEach(k=>b[k]=$(k).value);await api("/api/settings","POST",b);const fields=[...document.querySelectorAll("[data-field]")].map(x=>({field_key:x.dataset.field,enabled:x.checked}));await api("/api/fields","POST",{fields});msg("Pengaturan tersimpan.")}catch(e){msg(e.message)}}
+async function refreshDashboard(){try{await api("/api/dashboard/refresh","POST",{});msg("Dashboard Discord berhasil diperbarui.")}catch(e){msg(e.message)}}
+async function saveCommand(){try{await api("/api/commands","POST",{name:$("cmd_name").value,description:$("cmd_desc").value,action:$("cmd_action").value,staff_only:$("cmd_staff").value==="1"});await load();msg("Command tersimpan. Lanjutkan dengan Sync Commands.")}catch(e){msg(e.message)}}
+async function syncCommands(){try{const d=await api("/api/commands/sync","POST",{});msg(`${d.count} command berhasil disinkronkan ke Discord.`)}catch(e){msg(e.message)}}
+async function saveProduct(){try{await api("/api/products","POST",{name:$("product_name").value,category:$("product_category").value,price_idr:Number($("product_price").value),stock:Number($("product_stock").value)});await load();msg("Produk tersimpan.")}catch(e){msg(e.message)}}
+async function saveTransaction(){try{await api("/api/transactions","POST",{buyer_id:$("buyer_id").value,buyer_name:$("buyer_name").value,product_name:$("trx_product").value,quantity:Number($("trx_quantity").value),amount_idr:Number($("trx_amount").value),note:$("trx_note").value});msg("Transaksi tercatat dan dashboard diperbarui.");await load()}catch(e){msg(e.message)}}
+api("/api/overview").then(()=>{ $("login").classList.add("hidden");$("app").classList.remove("hidden");load() }).catch(()=>{});
+</script></body></html>
