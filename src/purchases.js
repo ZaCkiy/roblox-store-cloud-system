@@ -177,7 +177,7 @@ async function processProofUpload(env, interaction, orderId) {
 async function recoverProofUrl(env, order) {
   if (order.proof_url) return order.proof_url;
   const buyerChannel = await setting(env,"buyer_list_channel_id");
-  if (!/^\\d{15,22}$/.test(buyerChannel)) throw new Error("Buyer List Channel belum dikonfigurasi.");
+  if (!/^\d{15,22}$/.test(buyerChannel)) throw new Error("Buyer List Channel belum dikonfigurasi.");
   const messages = await discordApi(`/channels/${buyerChannel}/messages?limit=100`,env.DISCORD_BOT_TOKEN);
   const title = `Bukti Pembayaran #${order.id}`;
   const message = (messages || []).find(item => (item.embeds || []).some(embed => embed.title === title));
@@ -185,7 +185,7 @@ async function recoverProofUrl(env, order) {
   const attachment = (message.attachments || []).find(file => file.url || file.proxy_url);
   const proofUrl = attachment?.url || attachment?.proxy_url ||
     (message.embeds || []).find(embed => embed.title === title)?.image?.url;
-  if (!proofUrl || !/^https?:\\/\\//i.test(proofUrl)) throw new Error("URL gambar bukti tidak ditemukan pada pesan Buyer List.");
+  if (!proofUrl || !/^https?:\/\//i.test(proofUrl)) throw new Error("URL gambar bukti tidak ditemukan pada pesan Buyer List.");
   const saved = await env.DB.prepare("UPDATE purchase_orders SET proof_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted' AND (proof_url IS NULL OR proof_url='')")
     .bind(proofUrl,order.id).run();
   if (Number(saved.meta?.changes || 0) !== 1) {
