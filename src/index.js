@@ -121,9 +121,10 @@ async function handleDiscord(request, env) {
   const isAdmin = Boolean(adminRow || envAdmins.includes(userId));
   const permission = await env.DB.prepare("SELECT access_type,user_ids FROM command_permissions WHERE command_name=?").bind(name).first().catch(()=>null);
   const allowedIds = (()=>{try{return JSON.parse(permission?.user_ids||"[]")}catch{return []}})();
-  const allowed = name === "tiket" || name === "historis" || (permission?.access_type === "everyone") ||
-    (permission?.access_type === "admin" && isAdmin) ||
-    (permission?.access_type === "specific" && (isAdmin || allowedIds.includes(userId))) ||
+  const accessType = permission?.access_type || ((name === "tiket" || name === "historis") ? "everyone" : "admin");
+  const allowed = (accessType === "everyone") ||
+    (accessType === "admin" && isAdmin) ||
+    (accessType === "specific" && (isAdmin || allowedIds.includes(userId))) ||
     (!permission && (name === "sales" ? isAdmin : name === "dashboard" || name === "log" ? isAdmin : false));
   if (!allowed) return json({type:4,data:{content:"Gagal. Kamu tidak memiliki izin untuk menggunakan command ini.",flags:64}});
   if (name === "dashboard") {
