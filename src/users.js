@@ -6,9 +6,9 @@ export const USERS = [
     role: "owner",
     active: true,
     algorithm: "PBKDF2-SHA256",
-    iterations: 310000,
-    salt: "diFl3VZiGCrpyhrVKWqQlA==",
-    passwordHash: "u028tbikGoImjIPtwEYom9bnZMGsJOEgz+dcyDdRh+s="
+    iterations: 100000,
+    salt: "subgvwl6SBTNgXUdwagcYA==",
+    passwordHash: "um39bqkjvJNFqhmDIHO2Ec25nY5ydYDPpMzvB8qPqZc="
   }
 ];
 
