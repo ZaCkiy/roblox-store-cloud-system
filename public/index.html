@@ -58,7 +58,7 @@ button.secondary{background:#29354b}button.danger{background:#a13d55}
 </section></main>
 <script>
 const $=id=>document.getElementById(id);
-async function api(path,method="GET",body){const r=await fetch(path,{method,headers:{"content-type":"application/json"},body:body?JSON.stringify(body):undefined});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request gagal");return d}
+async function api(path,method="GET",body){let r;try{r=await fetch(path,{method,headers:{"content-type":"application/json"},body:body?JSON.stringify(body):undefined})}catch(e){throw Error("Koneksi ke server gagal: "+(e.message||"periksa koneksi/browser"))}const raw=await r.text();let d={};try{d=raw?JSON.parse(raw):{}}catch{}if(!r.ok)throw Error(d.error||("Server HTTP "+r.status+": "+raw.slice(0,180)));return d}
 function msg(t){$("notice").textContent=t}
 async function login(){try{await api("/api/login","POST",{username:$("username").value,password:$("password").value});$("login").classList.add("hidden");$("app").classList.remove("hidden");await load()}catch(e){$("loginMsg").textContent=e.message}}
 async function logout(){await api("/api/logout","POST",{});location.reload()}
