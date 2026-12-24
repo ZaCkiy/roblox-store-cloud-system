@@ -1,6 +1,16 @@
 // Account records are intentionally stored as PBKDF2 hashes, never plaintext passwords.
 // To add staff, generate a new salt/hash with: npm run user:hash -- <username> <password> <role>
-export const USERS = [\n  {\n    username: "jackiy",\n    role: "owner",\n    active: true,\n    algorithm: "PBKDF2-SHA256",\n    iterations: 310000,\n    salt: "diFl3VZiGCrpyhrVKWqQlA==",\n    passwordHash: "u028tbikGoImjIPtwEYom9bnZMGsJOEgz+dcyDdRh+s="\n  }\n];
+export const USERS = [
+  {
+    username: "jackiy",
+    role: "owner",
+    active: true,
+    algorithm: "PBKDF2-SHA256",
+    iterations: 310000,
+    salt: "diFl3VZiGCrpyhrVKWqQlA==",
+    passwordHash: "u028tbikGoImjIPtwEYom9bnZMGsJOEgz+dcyDdRh+s="
+  }
+];
 
 export async function verifyUserPassword(username, password) {
   if (typeof username !== "string" || typeof password !== "string") return null;
