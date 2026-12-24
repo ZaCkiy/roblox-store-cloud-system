@@ -1,4 +1,33 @@
+async function syncMemberCount(env) {
+  if (!env.DISCORD_BOT_TOKEN || !env.DISCORD_GUILD_ID) return;
+  try {
+    const lastSync = await env.DB.prepare("SELECT value FROM settings WHERE key='member_count_synced_at'").first();
+    const syncedAt = Number(lastSync?.value || 0);
+    if (Date.now() - syncedAt < 10 * 60 * 1000) return;
+
+    const response = await fetch(`https://discord.com/api/v10/guilds/${env.DISCORD_GUILD_ID}?with_counts=true`, {
+      headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` }
+    });
+    if (!response.ok) {
+      console.error("Discord member count sync failed", response.status, (await response.text()).slice(0, 500));
+      return;
+    }
+    const guild = await response.json();
+    if (!Number.isFinite(guild.approximate_member_count)) {
+      console.error("Discord guild response did not include approximate_member_count");
+      return;
+    }
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('member_count',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(String(guild.approximate_member_count)),
+      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('member_count_synced_at',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(String(Date.now()))
+    ]);
+  } catch (error) {
+    console.error("Discord member count sync error:", error);
+  }
+}
+
 export async function dashboardData(env) {
+  await syncMemberCount(env);
   const [tx, revenue, sold, top, fields, settings] = await Promise.all([
     env.DB.prepare("SELECT COUNT(*) AS n FROM transactions WHERE status='completed'").first(),
     env.DB.prepare("SELECT COALESCE(SUM(amount_idr),0) AS n FROM transactions WHERE status='completed'").first(),
