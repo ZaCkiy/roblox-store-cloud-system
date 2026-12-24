@@ -150,6 +150,14 @@ async function processProofUpload(env, interaction, orderId) {
 
     await env.DB.prepare("UPDATE purchase_orders SET proof_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'")
       .bind(uploadedImage.url,orderId).run();
+  } catch (error) {
+    await env.DB.prepare("UPDATE purchase_orders SET status='pending_payment',proof_url=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'").bind(orderId).run().catch(()=>{});
+    throw error;
+  }
+
+  // Upload and persistence have succeeded. Notifications are best-effort:
+  // a closed/archived ticket must not roll back an already delivered proof.
+  try {
     const received = await env.DB.prepare("SELECT content FROM text_templates WHERE template_key='order_received'").first();
     const receivedText = template(received?.content || "Pesanan {order_id} dari {user} sudah diterima.",{
       user:`<@${order.buyer_id}>`,server:interaction.guild_id||"",product:order.product_name,price:rupiah(order.total_idr),order_id:orderId,roblox_username:order.roblox_username
@@ -157,11 +165,12 @@ async function processProofUpload(env, interaction, orderId) {
     await discordApi(`/channels/${order.ticket_channel_id}/messages`,env.DISCORD_BOT_TOKEN,{
       method:"POST",body:JSON.stringify({content:receivedText,allowed_mentions:{parse:[]}})
     });
-    await followup(env,interaction,{content:"Bukti pembayaran berhasil diunggah dan dikirim ke Buyer List. Tunggu verifikasi admin."});
-  } catch (error) {
-    await env.DB.prepare("UPDATE purchase_orders SET status='pending_payment',proof_url=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'").bind(orderId).run().catch(()=>{});
-    throw error;
+  } catch (notificationError) {
+    console.error("Proof uploaded but ticket notification failed",{orderId,message:String(notificationError?.message||notificationError)});
   }
+  await followup(env,interaction,{content:"Bukti pembayaran berhasil diunggah dan dikirim ke Buyer List. Tunggu verifikasi admin."}).catch(error=>{
+    console.error("Proof uploaded but interaction follow-up failed",{orderId,message:String(error?.message||error)});
+  });
 }
 async function processDone(env, interaction, orderId) {
   const user = interaction.member?.user || interaction.user || {};
