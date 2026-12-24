@@ -40,7 +40,7 @@ async function processModal(env, interaction) {
   await discordApi(`/channels/${thread.id}/messages`, env.DISCORD_BOT_TOKEN, {
     method: "POST",
     body: JSON.stringify({
-      content: `${welcomeText}\\nPilih produk yang ingin dibeli.`,
+      content: `${welcomeText}\\nPilih produk yang ingin dibeli.`.slice(0,1900),
       components: [{ type: 1, components: [{ type: 3, custom_id: "purchase_product_select", placeholder: "Pilih produk", min_values: 1, max_values: 1, options: products.results.map(p => ({ label: p.name.slice(0,100), description: `${rupiah(p.price_idr)} · Stok ${p.stock}`.slice(0,100), value: String(p.id) })) }] }]
     })
   });
@@ -119,7 +119,7 @@ async function processDone(env, interaction, orderId) {
   const doneText = template(doneTpl?.content || "Pembelian berhasil diproses. Username Roblox: {roblox_username}. Produk: {product}. Terima kasih, {user}.",{
     user:`<@${order.buyer_id}>`,server:interaction.guild_id||"",product:order.product_name,price:rupiah(order.total_idr),order_id:orderId,roblox_username:order.roblox_username
   });
-  await discordApi(`/channels/${order.ticket_channel_id}/messages`,env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:doneText,allowed_mentions:{parse:[]}})});
+  await discordApi(`/channels/${order.ticket_channel_id}/messages`,env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:doneText.slice(0,1900),allowed_mentions:{parse:[]}})});
   await followup(env,interaction,{content:`Pesanan #${orderId} selesai. Stok berkurang dan transaksi tercatat.`});
 }
 export function purchaseModalResponse() {
