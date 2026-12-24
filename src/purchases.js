@@ -1,0 +1,143 @@
+import { discordApi } from "./discord.js";\nimport { rupiah } from "./store.js";
+
+function template(text, values) {
+  return String(text || "").replace(/\\{(user|server|product|price|order_id|roblox_username)\\}/g, (_, key) => String(values[key] ?? ""));
+}
+function componentResponse(content) {
+  return { type: 4, data: { content, flags: 64, allowed_mentions: { parse: [] } } };
+}
+async function followup(env, interaction, payload) {
+  const app = env.DISCORD_APPLICATION_ID || interaction.application_id;
+  const response = await fetch(`https://discord.com/api/v10/webhooks/${app}/${interaction.token}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload)
+  });
+  if (!response.ok) throw new Error(`Discord interaction follow-up failed: HTTP ${response.status} ${(await response.text()).slice(0,300)}`);
+}
+async function setting(env, key, fallback = "") {
+  const row = await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(key).first();
+  return row?.value ?? fallback;
+}
+async function processModal(env, interaction) {
+  const values = (interaction.data?.components || []).flatMap(row => row.components || []);
+  const roblox = String(values.find(x => x.custom_id === "roblox_username")?.value || "").trim();
+  if (!/^[A-Za-z0-9_]{3,20}$/.test(roblox)) return followup(env, interaction, { content: "Username Roblox tidak valid. Gunakan 3-20 karakter huruf, angka, atau underscore." });
+  const parent = await setting(env, "ticket_channel_id");
+  if (!/^\\d{15,22}$/.test(parent)) return followup(env, interaction, { content: "Channel tiket belum dikonfigurasi oleh admin." });
+  const products = await env.DB.prepare("SELECT id,name,price_idr,stock FROM products WHERE active=1 AND stock>0 ORDER BY name LIMIT 25").all();
+  if (!products.results.length) return followup(env, interaction, { content: "Tidak ada produk tersedia" });
+  const user = interaction.member?.user || interaction.user || {};
+  const thread = await discordApi(`/channels/${parent}/threads`, env.DISCORD_BOT_TOKEN, {
+    method: "POST", body: JSON.stringify({ name: `tiket-${String(user.username || "buyer").slice(0,60)}`, type: 12, invitable: false, auto_archive_duration: 1440 })
+  });
+  await discordApi(`/channels/${thread.id}/thread-members/${user.id}`, env.DISCORD_BOT_TOKEN, { method: "PUT", body: "{}" });
+  await env.DB.prepare("INSERT INTO purchase_sessions(ticket_channel_id,buyer_id,buyer_name,roblox_username) VALUES(?,?,?,?)")
+    .bind(thread.id,user.id,String(user.username || user.global_name || "Discord User").slice(0,100),roblox).run();
+  await discordApi(`/channels/${thread.id}/messages`, env.DISCORD_BOT_TOKEN, {
+    method: "POST",
+    body: JSON.stringify({
+      content: `Pilih produk yang ingin dibeli, <@${user.id}>.`,
+      components: [{ type: 1, components: [{ type: 3, custom_id: "purchase_product_select", placeholder: "Pilih produk", min_values: 1, max_values: 1, options: products.results.map(p => ({ label: p.name.slice(0,100), description: `${rupiah(p.price_idr)} · Stok ${p.stock}`.slice(0,100), value: String(p.id) })) }] }]
+    })
+  });
+  await followup(env, interaction, { content: `Tiket privat berhasil dibuat: <#${thread.id}>. Lanjutkan pemilihan produk di sana.` });
+}
+async function processSelect(env, interaction) {
+  const user = interaction.member?.user || interaction.user || {};
+  const channelId = interaction.channel_id;
+  const session = await env.DB.prepare("SELECT * FROM purchase_sessions WHERE ticket_channel_id=? AND buyer_id=?").bind(channelId,user.id).first();
+  if (!session) return followup(env, interaction, { content: "Sesi tiket tidak ditemukan atau tiket ini bukan milikmu." });
+  const productId = Number(interaction.data?.values?.[0]);
+  if (!Number.isSafeInteger(productId)) return followup(env, interaction, { content: "Pilihan produk tidak valid." });
+  const product = await env.DB.prepare("SELECT id,name,price_idr,stock,active FROM products WHERE id=?").bind(productId).first();
+  if (!product || !product.active || product.stock < 1) return followup(env, interaction, { content: "Produk tidak tersedia atau stok habis. Silakan pilih produk lain." });
+  const orderId = crypto.randomUUID().replaceAll("-","").slice(0,16).toUpperCase();
+  await env.DB.prepare("INSERT INTO purchase_orders(id,buyer_id,buyer_name,roblox_username,product_id,product_name,quantity,unit_price_idr,total_idr,status,ticket_channel_id) VALUES(?,?,?,?,?,?,1,?,?, 'pending_payment',?)")
+    .bind(orderId,session.buyer_id,session.buyer_name,session.roblox_username,product.id,product.name,product.price_idr,product.price_idr,channelId).run();
+  const instructions = await setting(env,"payment_instructions","Silakan lakukan pembayaran sesuai instruksi admin toko.");
+  const tpl = await env.DB.prepare("SELECT content FROM text_templates WHERE template_key='payment_prompt'").first();
+  const text = template(tpl?.content || "Hai {user}, silakan bayar {price} untuk {product}. Upload bukti pembayaran di thread ini lalu tekan tombol Kirim Bukti.", {
+    user: `<@${session.buyer_id}>`, server: interaction.guild_id || "", product: product.name, price: rupiah(product.price_idr), order_id: orderId, roblox_username: session.roblox_username
+  });
+  await discordApi(`/channels/${channelId}/messages`,env.DISCORD_BOT_TOKEN,{
+    method:"POST",
+    body:JSON.stringify({content:`Pesanan #${orderId} dibuat.\\n${text}\\n\\nInstruksi pembayaran:\\n${instructions}`,components:[{type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:`purchase_proof:${orderId}`}]}]})
+  });
+  await followup(env,interaction,{content:`Produk ${product.name} dipilih. Silakan ikuti instruksi pembayaran di tiket.`});
+}
+async function processProof(env, interaction, orderId) {
+  const user = interaction.member?.user || interaction.user || {};
+  const order = await env.DB.prepare("SELECT * FROM purchase_orders WHERE id=? AND buyer_id=?").bind(orderId,user.id).first();
+  if (!order) return followup(env,interaction,{content:"Pesanan tidak ditemukan atau bukan milikmu."});
+  if (order.status !== "pending_payment") return followup(env,interaction,{content:"Pesanan ini sudah mengirim bukti atau sudah diproses."});
+  const messages = await discordApi(`/channels/${order.ticket_channel_id}/messages?limit=50`,env.DISCORD_BOT_TOKEN);
+  const proofMessage = (messages || []).find(m => m.author?.id === user.id && (m.attachments || []).some(a => /^image\\//.test(a.content_type || "") || /\\.(png|jpe?g|webp|gif)(\\?|$)/i.test(a.url || "")));
+  const attachment = proofMessage?.attachments?.find(a => /^image\\//.test(a.content_type || "") || /\\.(png|jpe?g|webp|gif)(\\?|$)/i.test(a.url || ""));
+  if (!attachment) return followup(env,interaction,{content:"Bukti pembayaran belum ditemukan. Upload screenshot gambar di thread ini, lalu tekan tombol Kirim Bukti Pembayaran."});
+  const buyerChannel = await setting(env,"buyer_list_channel_id");
+  if (!/^\\d{15,22}$/.test(buyerChannel)) return followup(env,interaction,{content:"Buyer List Channel belum dikonfigurasi admin. Hubungi admin toko."});
+  await env.DB.prepare("UPDATE purchase_orders SET status='proof_submitted',proof_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending_payment'").bind(attachment.url,orderId).run();
+  const payload = {
+    embeds:[{title:`Bukti Pembayaran #${orderId}`,color:0x5865F2,fields:[
+      {name:"Pembeli",value:`${order.buyer_name} (<@${order.buyer_id}>)`,inline:true},
+      {name:"Username Roblox",value:order.roblox_username,inline:true},
+      {name:"Produk",value:order.product_name,inline:true},
+      {name:"Total",value:rupiah(order.total_idr),inline:true},
+      {name:"Waktu",value:new Date().toISOString(),inline:true}
+    ],image:{url:attachment.url}}],
+    components:[{type:1,components:[{type:2,style:3,label:"Done · Pesanan selesai",custom_id:`purchase_done:${orderId}`}]}],
+    allowed_mentions:{parse:[]}
+  };
+  await discordApi(`/channels/${buyerChannel}/messages`,env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
+  await followup(env,interaction,{content:"Bukti pembayaran berhasil dikirim ke admin. Tunggu verifikasi."});
+}
+async function processDone(env, interaction, orderId) {
+  const user = interaction.member?.user || interaction.user || {};
+  const admin = await env.DB.prepare("SELECT discord_id FROM store_admins WHERE discord_id=?").bind(user.id).first();
+  const envAdmins = (env.ADMIN_DISCORD_IDS || "").split(",").map(x=>x.trim()).filter(Boolean);
+  if (!admin && !envAdmins.includes(user.id)) return followup(env,interaction,{content:"Gagal. Kamu tidak memiliki izin untuk menggunakan tombol ini."});
+  const order = await env.DB.prepare("SELECT * FROM purchase_orders WHERE id=?").bind(orderId).first();
+  if (!order) return followup(env,interaction,{content:"Pesanan tidak ditemukan."});
+  if (order.status !== "proof_submitted") return followup(env,interaction,{content:"Pesanan ini sudah diproses atau belum memiliki bukti pembayaran."});
+  const result = await env.DB.batch([
+    env.DB.prepare("UPDATE products SET stock=stock-1 WHERE id=? AND active=1 AND stock>=1").bind(order.product_id),
+    env.DB.prepare("INSERT INTO transactions(buyer_id,buyer_name,product_id,product_name,quantity,amount_idr,status,staff_id,note,roblox_username,proof_url,ticket_channel_id,completed_by,completed_at,order_id) SELECT buyer_id,buyer_name,product_id,product_name,quantity,total_idr,'completed',?,?,roblox_username,proof_url,ticket_channel_id,?,CURRENT_TIMESTAMP,id FROM purchase_orders WHERE id=? AND status='proof_submitted' AND changes()=1")
+      .bind(user.id,`Order ${orderId}`,user.id,orderId),
+    env.DB.prepare("UPDATE purchase_orders SET status='completed',completed_by=?,completed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP,transaction_id=(SELECT id FROM transactions WHERE order_id=?) WHERE id=? AND status='proof_submitted' AND EXISTS(SELECT 1 FROM transactions WHERE order_id=?)")
+      .bind(user.id,orderId,orderId,orderId)
+  ]);
+  if (Number(result[0]?.meta?.changes || 0)!==1 || Number(result[1]?.meta?.changes || 0)!==1 || Number(result[2]?.meta?.changes || 0)!==1) return followup(env,interaction,{content:"Stok tidak cukup atau pesanan sudah diproses. Tidak ada stok yang dikurangi."});
+  const doneTpl = await env.DB.prepare("SELECT content FROM text_templates WHERE template_key='order_done'").first();
+  const doneText = template(doneTpl?.content || "Pembelian berhasil diproses. Username Roblox: {roblox_username}. Produk: {product}. Terima kasih, {user}.",{
+    user:`<@${order.buyer_id}>`,server:interaction.guild_id||"",product:order.product_name,price:rupiah(order.total_idr),order_id:orderId,roblox_username:order.roblox_username
+  });
+  await discordApi(`/channels/${order.ticket_channel_id}/messages`,env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:doneText,allowed_mentions:{parse:[]}})});
+  await followup(env,interaction,{content:`Pesanan #${orderId} selesai. Stok berkurang dan transaksi tercatat.`});
+}
+export function purchaseModalResponse() {
+  return {type:9,data:{custom_id:"purchase_roblox_modal",title:"Data Pembelian",components:[{type:1,components:[{type:4,custom_id:"roblox_username",label:"Username Roblox",style:1,min_length:3,max_length:20,required:true,placeholder:"Masukkan username Roblox"}]}]}};
+}
+export function handlePurchaseInteraction(env, interaction, ctx) {
+  const type = interaction.type;
+  const customId = interaction.data?.custom_id || "";
+  if (type === 5 && customId === "purchase_roblox_modal") {
+    ctx.waitUntil(processModal(env,interaction).catch(async e=>{console.error("Purchase modal failed",e);await followup(env,interaction,{content:"Gagal membuat tiket. Pastikan konfigurasi channel dan izin bot sudah benar."}).catch(()=>{});}));
+    return Response.json({type:5,data:{flags:64}});
+  }
+  if (type === 3 && customId === "purchase_product_select") {
+    ctx.waitUntil(processSelect(env,interaction).catch(async e=>{console.error("Purchase selection failed",e);await followup(env,interaction,{content:"Gagal memproses pilihan produk. Coba ulangi atau hubungi admin."}).catch(()=>{});}));
+    return Response.json({type:5,data:{flags:64}});
+  }
+  if (type === 3 && customId.startsWith("purchase_proof:")) {
+    const id=customId.split(":")[1];
+    ctx.waitUntil(processProof(env,interaction,id).catch(async e=>{console.error("Purchase proof failed",e);await followup(env,interaction,{content:"Gagal mengirim bukti pembayaran. Hubungi admin."}).catch(()=>{});}));
+    return Response.json({type:5,data:{flags:64}});
+  }
+  if (type === 3 && customId.startsWith("purchase_done:")) {
+    const id=customId.split(":")[1];
+    ctx.waitUntil(processDone(env,interaction,id).catch(async e=>{console.error("Purchase completion failed",e);await followup(env,interaction,{content:"Gagal menyelesaikan pesanan. Hubungi owner."}).catch(()=>{});}));
+    return Response.json({type:5,data:{flags:64}});
+  }
+  return null;
+}
