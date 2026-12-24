@@ -35,10 +35,12 @@ async function processModal(env, interaction) {
   await discordApi(`/channels/${thread.id}/thread-members/${user.id}`, env.DISCORD_BOT_TOKEN, { method: "PUT", body: "{}" });
   await env.DB.prepare("INSERT INTO purchase_sessions(ticket_channel_id,buyer_id,buyer_name,roblox_username) VALUES(?,?,?,?)")
     .bind(thread.id,user.id,String(user.username || user.global_name || "Discord User").slice(0,100),roblox).run();
+  const welcome = await env.DB.prepare("SELECT content FROM text_templates WHERE template_key='ticket_welcome'").first();
+  const welcomeText = template(welcome?.content || "Halo {user}, selamat datang di tiket pembelian {server}.", {user:`<@${user.id}>`,server:interaction.guild_id||"",product:"",price:"",order_id:"",roblox_username:roblox});
   await discordApi(`/channels/${thread.id}/messages`, env.DISCORD_BOT_TOKEN, {
     method: "POST",
     body: JSON.stringify({
-      content: `Pilih produk yang ingin dibeli, <@${user.id}>.`,
+      content: `${welcomeText}\\nPilih produk yang ingin dibeli.`,
       components: [{ type: 1, components: [{ type: 3, custom_id: "purchase_product_select", placeholder: "Pilih produk", min_values: 1, max_values: 1, options: products.results.map(p => ({ label: p.name.slice(0,100), description: `${rupiah(p.price_idr)} · Stok ${p.stock}`.slice(0,100), value: String(p.id) })) }] }]
     })
   });
@@ -92,6 +94,9 @@ async function processProof(env, interaction, orderId) {
     allowed_mentions:{parse:[]}
   };
   await discordApi(`/channels/${buyerChannel}/messages`,env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
+  const received = await env.DB.prepare("SELECT content FROM text_templates WHERE template_key='order_received'").first();
+  const receivedText = template(received?.content || "Pesanan {order_id} dari {user} sudah diterima.",{user:`<@${order.buyer_id}>`,server:interaction.guild_id||"",product:order.product_name,price:rupiah(order.total_idr),order_id:orderId,roblox_username:order.roblox_username});
+  await discordApi(`/channels/${order.ticket_channel_id}/messages`,env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:receivedText,allowed_mentions:{parse:[]}})});
   await followup(env,interaction,{content:"Bukti pembayaran berhasil dikirim ke admin. Tunggu verifikasi."});
 }
 async function processDone(env, interaction, orderId) {
