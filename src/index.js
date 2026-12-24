@@ -84,15 +84,6 @@ async function adminApi(request, env, url) {
     }
     return json({ok:true});
   }
-  if (url.pathname === "/api/commands" && request.method === "POST") {
-    const b = await request.json();
-    const name = String(b.name||"").toLowerCase();
-    const actions = ["sales_summary","top_buyers","stock_list","dashboard_refresh"];
-    if (!/^[a-z0-9_-]{1,32}$/.test(name) || !b.description || !actions.includes(b.action)) return json({error:"Nama/aksi command tidak valid."},400);
-    await env.DB.prepare("INSERT INTO command_configs(name,description,action,enabled,staff_only) VALUES(?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET description=excluded.description,action=excluded.action,enabled=excluded.enabled,staff_only=excluded.staff_only,updated_at=CURRENT_TIMESTAMP")
-      .bind(name,String(b.description).slice(0,100),b.action,b.enabled===false?0:1,b.staff_only?1:0).run();
-    return json({ok:true});
-  }
   if (url.pathname === "/api/admins" && request.method === "POST") {
     const b=await request.json(), id=String(b.discord_id||"").trim();
     if (!/^\d{15,22}$/.test(id)) return json({error:"Discord User ID tidak valid."},400);
