@@ -145,11 +145,13 @@ async function processProofUpload(env, interaction, orderId) {
     const responseText = await response.text();
     if (!response.ok) throw new Error(`Discord Buyer List upload failed: HTTP ${response.status} ${responseText.slice(0,300)}`);
     const posted = JSON.parse(responseText);
-    const uploadedImage = posted.attachments?.[0];
-    if (!uploadedImage?.url) throw new Error("Discord did not return the uploaded proof attachment URL.");
+    const uploadedImage = posted.attachments?.find(file => file && (file.url || file.proxy_url));
+    const proofUrl = uploadedImage?.url || uploadedImage?.proxy_url;
+    if (!proofUrl) throw new Error("Discord did not return a persistent Buyer List attachment URL.");
 
-    await env.DB.prepare("UPDATE purchase_orders SET proof_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'")
-      .bind(uploadedImage.url,orderId).run();
+    const saved = await env.DB.prepare("UPDATE purchase_orders SET proof_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'")
+      .bind(proofUrl,orderId).run();
+    if (Number(saved.meta?.changes || 0) !== 1) throw new Error("Proof image was uploaded, but its URL could not be saved to the purchase order.");
   } catch (error) {
     await env.DB.prepare("UPDATE purchase_orders SET status='pending_payment',proof_url=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'").bind(orderId).run().catch(()=>{});
     throw error;
@@ -172,6 +174,27 @@ async function processProofUpload(env, interaction, orderId) {
     console.error("Proof uploaded but interaction follow-up failed",{orderId,message:String(error?.message||error)});
   });
 }
+async function recoverProofUrl(env, order) {
+  if (order.proof_url) return order.proof_url;
+  const buyerChannel = await setting(env,"buyer_list_channel_id");
+  if (!/^\\d{15,22}$/.test(buyerChannel)) throw new Error("Buyer List Channel belum dikonfigurasi.");
+  const messages = await discordApi(`/channels/${buyerChannel}/messages?limit=100`,env.DISCORD_BOT_TOKEN);
+  const title = `Bukti Pembayaran #${order.id}`;
+  const message = (messages || []).find(item => (item.embeds || []).some(embed => embed.title === title));
+  if (!message) throw new Error("Bukti pembayaran tidak ditemukan di Buyer List. Transaksi belum diselesaikan.");
+  const attachment = (message.attachments || []).find(file => file.url || file.proxy_url);
+  const proofUrl = attachment?.url || attachment?.proxy_url ||
+    (message.embeds || []).find(embed => embed.title === title)?.image?.url;
+  if (!proofUrl || !/^https?:\\/\\//i.test(proofUrl)) throw new Error("URL gambar bukti tidak ditemukan pada pesan Buyer List.");
+  const saved = await env.DB.prepare("UPDATE purchase_orders SET proof_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted' AND (proof_url IS NULL OR proof_url='')")
+    .bind(proofUrl,order.id).run();
+  if (Number(saved.meta?.changes || 0) !== 1) {
+    const latest = await env.DB.prepare("SELECT proof_url FROM purchase_orders WHERE id=?").bind(order.id).first();
+    if (!latest?.proof_url) throw new Error("Gagal menyimpan URL bukti pembayaran ke database.");
+    return latest.proof_url;
+  }
+  return proofUrl;
+}
 async function processDone(env, interaction, orderId) {
   const user = interaction.member?.user || interaction.user || {};
   const admin = await env.DB.prepare("SELECT discord_id FROM store_admins WHERE discord_id=?").bind(user.id).first();
@@ -180,6 +203,12 @@ async function processDone(env, interaction, orderId) {
   const order = await env.DB.prepare("SELECT * FROM purchase_orders WHERE id=?").bind(orderId).first();
   if (!order) return followup(env,interaction,{content:"Pesanan tidak ditemukan."});
   if (order.status !== "proof_submitted") return followup(env,interaction,{content:"Pesanan ini sudah diproses atau belum memiliki bukti pembayaran."});
+  try {
+    order.proof_url = await recoverProofUrl(env,order);
+  } catch (proofError) {
+    console.error("Cannot complete order without a persisted proof URL",{orderId,message:String(proofError?.message||proofError)});
+    return followup(env,interaction,{content:"Transaksi belum diselesaikan karena URL bukti pembayaran belum tersimpan. Bukti tetap ada di Buyer List. Hubungi owner untuk sinkronisasi."});
+  }
   const result = await env.DB.batch([
     env.DB.prepare("UPDATE products SET stock=stock-1 WHERE id=? AND active=1 AND stock>=1 AND EXISTS(SELECT 1 FROM purchase_orders WHERE id=? AND status='proof_submitted') AND NOT EXISTS(SELECT 1 FROM transactions WHERE order_id=?)").bind(order.product_id,orderId,orderId),
     env.DB.prepare("INSERT INTO transactions(buyer_id,buyer_name,product_id,product_name,quantity,amount_idr,status,staff_id,note,roblox_username,proof_url,ticket_channel_id,completed_by,completed_at,order_id) SELECT buyer_id,buyer_name,product_id,product_name,quantity,total_idr,'completed',?,?,roblox_username,proof_url,ticket_channel_id,?,CURRENT_TIMESTAMP,id FROM purchase_orders WHERE id=? AND status='proof_submitted' AND changes()=1")
