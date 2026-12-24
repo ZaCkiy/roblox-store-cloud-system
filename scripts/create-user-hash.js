@@ -9,9 +9,9 @@ if (password.length < 12) {
   process.exit(1);
 }
 const salt = randomBytes(16);
-const hash = pbkdf2Sync(password, salt, 310000, 32, "sha256");
+const hash = pbkdf2Sync(password, salt, 100000, 32, "sha256");
 console.log(JSON.stringify({
   username: username.trim().toLowerCase(), role, active: true,
-  algorithm: "PBKDF2-SHA256", iterations: 310000,
+  algorithm: "PBKDF2-SHA256", iterations: 100000,
   salt: salt.toString("base64"), passwordHash: hash.toString("base64")
 }, null, 2));
