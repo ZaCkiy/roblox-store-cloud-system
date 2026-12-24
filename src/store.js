@@ -1,28 +1,50 @@
-async function syncMemberCount(env) {
-  if (!env.DISCORD_BOT_TOKEN || !env.DISCORD_GUILD_ID) return;
+export async function syncMemberCount(env, force = false) {
+  const missing = [];
+  if (!env.DISCORD_BOT_TOKEN) missing.push("DISCORD_BOT_TOKEN");
+  if (!env.DISCORD_GUILD_ID) missing.push("DISCORD_GUILD_ID");
+  if (missing.length) {
+    const message = "Member count sync skipped. Missing Worker variables: " + missing.join(", ");
+    console.error(message);
+    return { ok:false, error:message };
+  }
+
   try {
-    const lastSync = await env.DB.prepare("SELECT value FROM settings WHERE key='member_count_synced_at'").first();
-    const syncedAt = Number(lastSync?.value || 0);
-    if (Date.now() - syncedAt < 10 * 60 * 1000) return;
+    if (!force) {
+      const lastSync = await env.DB.prepare("SELECT value FROM settings WHERE key='member_count_synced_at'").first();
+      const syncedAt = Number(lastSync?.value || 0);
+      if (Date.now() - syncedAt < 10 * 60 * 1000) {
+        const cached = await env.DB.prepare("SELECT value FROM settings WHERE key='member_count'").first();
+        if (cached?.value != null) return { ok:true, count:Number(cached.value), cached:true };
+      }
+    }
 
     const response = await fetch(`https://discord.com/api/v10/guilds/${env.DISCORD_GUILD_ID}?with_counts=true`, {
       headers: { Authorization: `Bot ${env.DISCORD_BOT_TOKEN}` }
     });
+    const body = await response.text();
     if (!response.ok) {
-      console.error("Discord member count sync failed", response.status, (await response.text()).slice(0, 500));
-      return;
+      const message = `Discord member count API failed: HTTP ${response.status} ${body.slice(0, 700)}`;
+      console.error(message);
+      return { ok:false, error:message, status:response.status };
     }
-    const guild = await response.json();
-    if (!Number.isFinite(guild.approximate_member_count)) {
-      console.error("Discord guild response did not include approximate_member_count");
-      return;
+
+    const guild = JSON.parse(body);
+    const count = Number(guild.approximate_member_count);
+    if (!Number.isFinite(count)) {
+      const message = "Discord API response missing approximate_member_count. Check guild ID and bot access.";
+      console.error(message, body.slice(0, 700));
+      return { ok:false, error:message };
     }
+
     await env.DB.batch([
-      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('member_count',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(String(guild.approximate_member_count)),
+      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('member_count',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(String(count)),
       env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('member_count_synced_at',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(String(Date.now()))
     ]);
+    console.log("Discord member count synced", { guild_id:env.DISCORD_GUILD_ID, count });
+    return { ok:true, count, cached:false };
   } catch (error) {
     console.error("Discord member count sync error:", error);
+    return { ok:false, error:String(error?.message || error) };
   }
 }
 
