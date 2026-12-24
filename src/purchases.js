@@ -423,7 +423,7 @@ export async function handlePurchaseInteraction(env, interaction, ctx) {
   }
   if(type===3&&(customId.startsWith("payment_method_criss:")||customId.startsWith("payment_method_bank:"))){
     const method=customId.startsWith("payment_method_criss:")?"criss":"bank";
-    const image=await setting(env,method==="criss"?"payment_criss_image":"payment_bank_image","");
+    const image=await setting(env,method==="criss"?"payment_criss_image":"payment_bank_image","") || (method==="criss"?await setting(env,"payment_qris_image",""):"");
     const bankText=await setting(env,"payment_bank_text","");
     const payload={embeds:[{title:method==="criss"?"Pembayaran Criss":"Rekening Bank Jago",description:method==="bank"&&!image?bankText:"Silakan gunakan detail pembayaran pada gambar berikut.",color:0xE53935}]};
     if(/^data:image\/(png|jpeg|webp);base64,/.test(image)){
