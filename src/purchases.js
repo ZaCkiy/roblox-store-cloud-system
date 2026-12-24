@@ -74,9 +74,17 @@ async function processProof(env, interaction, orderId) {
   const order = await env.DB.prepare("SELECT * FROM purchase_orders WHERE id=? AND buyer_id=?").bind(orderId,user.id).first();
   if (!order) return followup(env,interaction,{content:"Pesanan tidak ditemukan atau bukan milikmu."});
   if (order.status !== "pending_payment") return followup(env,interaction,{content:"Pesanan ini sudah mengirim bukti atau sudah diproses."});
-  const messages = await discordApi(`/channels/${order.ticket_channel_id}/messages?limit=50`,env.DISCORD_BOT_TOKEN);
-  const proofMessage = (messages || []).find(m => m.author?.id === user.id && (m.attachments || []).some(a => /^image\//.test(a.content_type || "") || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(a.url || "")));
-  const attachment = proofMessage?.attachments?.find(a => /^image\//.test(a.content_type || "") || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(a.url || ""));
+  const messages = await discordApi(`/channels/${order.ticket_channel_id}/messages?limit=100`,env.DISCORD_BOT_TOKEN);
+  const isImageAttachment = a => {
+    const type = String(a.content_type || "").toLowerCase().split(";")[0].trim();
+    const filename = String(a.filename || "").toLowerCase();
+    const urls = [a.url, a.proxy_url].filter(Boolean).join(" ");
+    return type.startsWith("image/") ||
+      /\.(png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(filename) ||
+      /\.(png|jpe?g|webp|gif|bmp|heic|heif)(?:[?#\s]|$)/i.test(urls);
+  };
+  const proofMessage = (messages || []).find(m => m.author?.id === user.id && (m.attachments || []).some(isImageAttachment));
+  const attachment = proofMessage?.attachments?.find(isImageAttachment);
   if (!attachment) return followup(env,interaction,{content:"Bukti pembayaran belum ditemukan. Upload screenshot gambar di thread ini, lalu tekan tombol Kirim Bukti Pembayaran."});
   const buyerChannel = await setting(env,"buyer_list_channel_id");
   if (!/^\d{15,22}$/.test(buyerChannel)) return followup(env,interaction,{content:"Buyer List Channel belum dikonfigurasi admin. Hubungi admin toko."});
