@@ -60,6 +60,7 @@ async function adminApi(request, env, url) {
   if (url.pathname === "/api/overview" && request.method === "GET") {
     const d = await dashboardData(env);
     const products = await env.DB.prepare("SELECT * FROM products ORDER BY id DESC").all();
+    const discountCodes = await env.DB.prepare("SELECT dc.*, (SELECT GROUP_CONCAT(product_id) FROM discount_code_products WHERE code_id=dc.id) AS product_ids FROM discount_codes dc ORDER BY dc.id DESC").all();
     const admins = await env.DB.prepare("SELECT discord_id,label,created_at FROM store_admins ORDER BY created_at DESC").all();
     const permissions = await env.DB.prepare("SELECT * FROM command_permissions ORDER BY command_name").all();
     const templates = await env.DB.prepare("SELECT * FROM text_templates ORDER BY template_key").all();
@@ -75,7 +76,7 @@ async function adminApi(request, env, url) {
       ticketChannel: Boolean(d.settings.ticket_channel_id),
       buyerListChannel: Boolean(d.settings.buyer_list_channel_id)
     };
-    return json({ data:d, products:products.results, commands, admins:admins.results, permissions:permissions.results, templates:templates.results, transactions:transactions.results, fields:fields.results, integrations });
+    return json({ data:d, products:products.results, discountCodes:discountCodes.results, commands, admins:admins.results, permissions:permissions.results, templates:templates.results, transactions:transactions.results, fields:fields.results, integrations });
   }
   if (url.pathname === "/api/settings" && request.method === "POST") {
     const b = await request.json();
@@ -107,23 +108,50 @@ async function adminApi(request, env, url) {
   }
   if (url.pathname === "/api/products" && request.method === "POST") {
     const b = await request.json();
-    const productName=String(b.name||"").trim(), price=Number(b.price_idr), stock=Number(b.stock);
-    if (!productName || productName.length>80 || !Number.isSafeInteger(price) || price<=0 || !Number.isSafeInteger(stock) || stock<0) return json({error:"Nama produk (maksimal 80 karakter), harga positif, dan stok bilangan bulat valid wajib diisi."},400);
+    const productName=String(b.name||"").trim(), price=Number(b.price_idr), stock=Number(b.stock), discountPercent=Number(b.discount_percent||0);
+    if (!productName || productName.length>80 || !Number.isSafeInteger(price) || price<=0 || !Number.isSafeInteger(stock) || stock<0 || !Number.isFinite(discountPercent) || discountPercent<0 || discountPercent>99) return json({error:"Nama produk (maksimal 80 karakter), harga positif, dan stok bilangan bulat valid wajib diisi."},400);
     if (b.id !== undefined && b.id !== "" && (!Number.isSafeInteger(Number(b.id)) || Number(b.id)<1)) return json({error:"ID produk tidak valid."},400);
     const icon = String(b.icon_data || "");
     if (icon && (!/^data:image\/(png|jpeg|webp|gif);base64,/.test(icon) || icon.length > 180000)) return json({error:"Icon harus berupa PNG/JPG/WEBP/GIF dan maksimal sekitar 130 KB."},400);
     if (b.id) {
       if (icon) {
-        await env.DB.prepare("UPDATE products SET name=?,category=?,price_idr=?,stock=?,active=?,icon_data=? WHERE id=?")
-          .bind(productName,String(b.category||"Robux").slice(0,40),price,stock,b.active===false?0:1,icon,Number(b.id)).run();
+        await env.DB.prepare("UPDATE products SET name=?,category=?,price_idr=?,stock=?,active=?,icon_data=?,discount_percent=? WHERE id=?")
+          .bind(productName,String(b.category||"Robux").slice(0,40),price,stock,b.active===false?0:1,icon,discountPercent,Number(b.id)).run();
       } else {
-        await env.DB.prepare("UPDATE products SET name=?,category=?,price_idr=?,stock=?,active=? WHERE id=?")
-          .bind(productName,String(b.category||"Robux").slice(0,40),price,stock,b.active===false?0:1,Number(b.id)).run();
+        await env.DB.prepare("UPDATE products SET name=?,category=?,price_idr=?,stock=?,active=?,discount_percent=? WHERE id=?")
+          .bind(productName,String(b.category||"Robux").slice(0,40),price,stock,b.active===false?0:1,discountPercent,Number(b.id)).run();
       }
     } else {
-      await env.DB.prepare("INSERT INTO products(name,category,price_idr,stock,active,icon_data) VALUES(?,?,?,?,1,?) ON CONFLICT(name) DO UPDATE SET category=excluded.category,price_idr=excluded.price_idr,stock=excluded.stock,active=1,icon_data=excluded.icon_data")
-        .bind(productName,String(b.category||"Robux").slice(0,40),price,stock,icon).run();
+      await env.DB.prepare("INSERT INTO products(name,category,price_idr,stock,active,icon_data,discount_percent) VALUES(?,?,?,?,1,?,?) ON CONFLICT(name) DO UPDATE SET category=excluded.category,price_idr=excluded.price_idr,stock=excluded.stock,active=1,icon_data=excluded.icon_data,discount_percent=excluded.discount_percent")
+        .bind(productName,String(b.category||"Robux").slice(0,40),price,stock,icon,discountPercent).run();
     }
+    return json({ok:true});
+  }
+  if (url.pathname === "/api/discount-codes" && request.method === "POST") {
+    const b=await request.json();
+    const code=String(b.code||"").trim().toUpperCase();
+    const percent=Number(b.discount_percent);
+    const maxUses=b.max_uses===""||b.max_uses==null?null:Number(b.max_uses);
+    const starts=b.starts_at?new Date(b.starts_at).toISOString():null;
+    const expires=b.expires_at?new Date(b.expires_at).toISOString():null;
+    const ids=Array.isArray(b.product_ids)?[...new Set(b.product_ids.map(Number))]:[];
+    if(!/^[A-Z0-9_-]{3,32}$/.test(code)||!Number.isFinite(percent)||percent<=0||percent>90) return json({error:"Kode 3-32 karakter (A-Z, angka, _ atau -) dan diskon 1-90% wajib diisi."},400);
+    if(maxUses!==null&&(!Number.isSafeInteger(maxUses)||maxUses<1)) return json({error:"Batas penggunaan harus bilangan bulat minimal 1."},400);
+    if(starts&&expires&&new Date(starts)>=new Date(expires)) return json({error:"Masa mulai harus sebelum masa berakhir."},400);
+    if(ids.length){const placeholders=ids.map(()=>"?").join(",");const found=await env.DB.prepare("SELECT COUNT(*) AS n FROM products WHERE active=1 AND id IN ("+placeholders+")").bind(...ids).first();if(Number(found.n)!==ids.length)return json({error:"Ada produk pilihan yang tidak valid atau nonaktif."},400);}
+    let result;
+    try {
+      result=await env.DB.prepare("INSERT INTO discount_codes(code,discount_percent,starts_at,expires_at,max_uses,active) VALUES(?,?,?,?,?,?) ON CONFLICT(code) DO UPDATE SET discount_percent=excluded.discount_percent,starts_at=excluded.starts_at,expires_at=excluded.expires_at,max_uses=excluded.max_uses,active=excluded.active").bind(code,percent,starts,expires,maxUses,b.active===false?0:1).run();
+      const row=await env.DB.prepare("SELECT id FROM discount_codes WHERE code=?").bind(code).first();
+      await env.DB.prepare("DELETE FROM discount_code_products WHERE code_id=?").bind(row.id).run();
+      if(ids.length) await env.DB.batch(ids.map(id=>env.DB.prepare("INSERT INTO discount_code_products(code_id,product_id) VALUES(?,?)").bind(row.id,id)));
+    } catch(e){console.error("Discount code save failed",e);return json({error:"Gagal menyimpan kode diskon."},500);}
+    return json({ok:true});
+  }
+  if (url.pathname === "/api/discount-codes" && request.method === "DELETE") {
+    const id=Number(url.searchParams.get("id"));
+    if(!Number.isSafeInteger(id)||id<1)return json({error:"ID kode tidak valid."},400);
+    await env.DB.prepare("UPDATE discount_codes SET active=0 WHERE id=?").bind(id).run();
     return json({ok:true});
   }
   if (url.pathname === "/api/admins" && request.method === "POST") {
