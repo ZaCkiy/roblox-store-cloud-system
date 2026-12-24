@@ -23,9 +23,14 @@ export async function registerCommands(env, commands) {
   if (!env.DISCORD_APPLICATION_ID || !env.DISCORD_BOT_TOKEN || !env.DISCORD_GUILD_ID) {
     throw new Error("DISCORD_APPLICATION_ID, DISCORD_BOT_TOKEN, dan DISCORD_GUILD_ID wajib diisi.");
   }
-  // Clear application-wide legacy commands, then replace the complete guild command set.
-  await discordApi(`/applications/${env.DISCORD_APPLICATION_ID}/commands`, env.DISCORD_BOT_TOKEN, { method: "PUT", body: JSON.stringify([]) });
-  return discordApi(`/applications/${env.DISCORD_APPLICATION_ID}/guilds/${env.DISCORD_GUILD_ID}/commands`, env.DISCORD_BOT_TOKEN, { method: "PUT", body: JSON.stringify(commands) });
+  // Replace only this guild's command set. Never clear global commands used by other servers.
+  const registered = await discordApi(`/applications/${env.DISCORD_APPLICATION_ID}/guilds/${env.DISCORD_GUILD_ID}/commands`, env.DISCORD_BOT_TOKEN, { method: "PUT", body: JSON.stringify(commands) });
+  const expected = new Set(commands.map(command => command.name));
+  const actual = new Set((registered || []).map(command => command.name));
+  if (expected.size !== actual.size || [...expected].some(name => !actual.has(name))) {
+    throw new Error("Verifikasi command Discord gagal. Daftar command yang terdaftar tidak sama dengan konfigurasi.");
+  }
+  return registered;
 }
 
 export async function upsertDashboard(env, payload) {
