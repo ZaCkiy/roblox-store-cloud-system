@@ -2,6 +2,7 @@ import { verifyDiscordRequest, signSession, verifySessionCookie } from "./securi
 import { registerCommands, upsertDashboard } from "./discord.js";
 import { buildDashboardEmbed, dashboardData, runCommandAction, rupiah, syncMemberCount } from "./store.js";
 import { verifyUserPassword } from "./users.js";
+import { handlePurchaseInteraction, purchaseModalResponse } from "./purchases.js";
 
 const json = (data, status=200, headers={}) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", ...headers }
@@ -179,11 +180,13 @@ async function buildSlashCommands() {
   ];
 }
 
-async function handleDiscord(request, env) {
+async function handleDiscord(request, env, ctx) {
   const raw = await request.text();
   if (!await verifyDiscordRequest(request, raw, env.DISCORD_PUBLIC_KEY)) return new Response("Invalid signature",{status:401});
   const interaction = JSON.parse(raw);
   if (interaction.type === 1) return json({type:1});
+  const purchaseResponse = handlePurchaseInteraction(env, interaction, ctx);
+  if (purchaseResponse) return purchaseResponse;
   if (interaction.type !== 2) return json({type:4,data:{content:"Interaksi belum didukung.",flags:64}});
   const name = interaction.data?.name;
   const options = interaction.data?.options || [];
@@ -220,9 +223,7 @@ async function handleDiscord(request, env) {
     const content = rows.results.map(x=>`• ${x.buyer_name} · ${x.product_name} · ${rupiah(x.amount_idr)} · ${x.status} · ${x.created_at}`).join("\n") || "Belum ada log transaksi.";
     return json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
   }
-  if (name === "tiket") {
-    return json({type:4,data:{content:"Sistem tiket sedang disiapkan. Silakan coba kembali setelah konfigurasi pembelian di Control Panel selesai.",flags:64}});
-  }
+  if (name === "tiket") return json(purchaseModalResponse());
   return json({type:4,data:{content:"Command tidak dikenal.",flags:64}});
 }
 
@@ -230,7 +231,7 @@ export default {
   async fetch(request, env) {
     try {
       const url = new URL(request.url);
-      if (url.pathname === "/discord/interactions" && request.method === "POST") return handleDiscord(request, env);
+      if (url.pathname === "/discord/interactions" && request.method === "POST") return handleDiscord(request, env, ctx);
       if (url.pathname.startsWith("/api/")) return await adminApi(request, env, url);
       if (url.pathname === "/health") return json({ok:true,service:"Roblox Store Cloud System",version:"ui-refresh-20261224-1"});
       if (url.pathname === "/version") return json({ok:true,service:"Roblox Store Cloud System",version:"ui-refresh-20261224-1",branch:"main",ui:"store-control-panel-v2"});
