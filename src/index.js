@@ -218,14 +218,20 @@ async function adminApi(request, env, url) {
   }
   if (url.pathname === "/api/transactions/reset" && request.method === "DELETE") {
     const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM transactions").first();
-    await env.DB.prepare("DELETE FROM transactions").run();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE purchase_orders SET transaction_id=NULL WHERE transaction_id IN (SELECT id FROM transactions)"),
+      env.DB.prepare("DELETE FROM transactions")
+    ]);
     await upsertDashboard(env, await buildDashboardEmbed(env));
     return json({ok:true,deleted:Number(count?.n||0)});
   }
   if (url.pathname === "/api/transactions/player" && request.method === "DELETE") {
     const buyerId = String(url.searchParams.get("buyer_id") || "").trim();
     if (!/^\d{15,22}$/.test(buyerId)) return json({error:"Discord User ID player tidak valid."},400);
-    const result = await env.DB.prepare("DELETE FROM transactions WHERE buyer_id=?").bind(buyerId).run();
+    const result = await env.DB.batch([
+      env.DB.prepare("UPDATE purchase_orders SET transaction_id=NULL WHERE transaction_id IN (SELECT id FROM transactions WHERE buyer_id=?)").bind(buyerId),
+      env.DB.prepare("DELETE FROM transactions WHERE buyer_id=?").bind(buyerId)
+    ]);
     await upsertDashboard(env, await buildDashboardEmbed(env));
     return json({ok:true,deleted:Number(result.meta?.changes||0),buyer_id:buyerId});
   }
@@ -382,7 +388,10 @@ async function handleDiscord(request, env, ctx) {
     }
     if (action.name === "log") {
       const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM transactions").first();
-      await env.DB.prepare("DELETE FROM transactions").run();
+      await env.DB.batch([
+        env.DB.prepare("UPDATE purchase_orders SET transaction_id=NULL WHERE transaction_id IN (SELECT id FROM transactions)"),
+        env.DB.prepare("DELETE FROM transactions")
+      ]);
       await upsertDashboard(env, await buildDashboardEmbed(env));
       return json({type:4,data:{content:"Seluruh log transaksi berhasil direset. "+Number(count?.n||0)+" catatan dihapus.",flags:64}});
     }
@@ -390,7 +399,10 @@ async function handleDiscord(request, env, ctx) {
       const playerAction = action.options?.[0];
       const targetId = String(playerAction?.options?.find(option=>option.name==="targetplayer")?.value || "");
       if (playerAction?.name !== "player" || !/^\\d{15,22}$/.test(targetId)) return json({type:4,data:{content:"Pilih targetplayer yang valid.",flags:64}});
-      const result = await env.DB.prepare("DELETE FROM transactions WHERE buyer_id=?").bind(targetId).run();
+      const result = await env.DB.batch([
+        env.DB.prepare("UPDATE purchase_orders SET transaction_id=NULL WHERE transaction_id IN (SELECT id FROM transactions WHERE buyer_id=?)").bind(targetId),
+        env.DB.prepare("DELETE FROM transactions WHERE buyer_id=?").bind(targetId)
+      ]);
       await upsertDashboard(env, await buildDashboardEmbed(env));
       return json({type:4,data:{content:"Historis transaksi <@"+targetId+"> berhasil dihapus. "+Number(result.meta?.changes||0)+" catatan dihapus.",flags:64,allowed_mentions:{parse:[]}}});
     }
