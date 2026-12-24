@@ -144,7 +144,13 @@ async function processSelect(env, interaction) {
   const tpl=await env.DB.prepare("SELECT content FROM text_templates WHERE template_key='payment_prompt'").first();
   const breakdown="Harga awal: "+rupiah(base)+(Number(product.discount_percent||0)>0?"\nDiskon produk: -"+rupiah(productDiscount)+" ("+Number(product.discount_percent)+"%)":"")+(coupon.percent>0&&codeDiscount>0?"\nDiskon kode "+coupon.code+": -"+rupiah(codeDiscount)+" ("+coupon.percent+"%)":"")+"\n**Total bayar: "+rupiah(total)+"**";
   const text=template(tpl?.content||"Hai {user}, silakan bayar {price} untuk {product}. Upload bukti pembayaran di thread ini lalu tekan tombol Kirim Bukti.",{user:"<@"+session.buyer_id+">",server:interaction.guild_id||"",product:product.name,price:rupiah(total),order_id:orderId,roblox_username:session.roblox_username});
-  const paymentPayload={content:"Pesanan #"+orderId+" dibuat.",embeds:[{title:"IMAGE STORE",description:(text+"\n\n"+breakdown+"\n\n"+template(instructions,{user:"<@"+session.buyer_id+">",server:interaction.guild_id||"",product:product.name,price:rupiah(total),order_id:orderId,roblox_username:session.roblox_username})+"\n\nSetelah membayar, upload screenshot pembayaran di thread ini, lalu tekan tombol Kirim Bukti.").slice(0,4000),color:0xE53935}],components:[{type:1,components:[{type:2,style:1,label:"QRIS",emoji:await paymentEmoji(env,"QRIS"),custom_id:"payment_method_criss:"+orderId},{type:2,style:1,label:"Bank Jago",emoji:await paymentEmoji(env,"JAGO"),custom_id:"payment_method_bank:"+orderId}]},{type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"purchase_proof:"+orderId}]}]};
+  const methodsRaw=await setting(env,"payment_methods_json","[]");let configuredMethods=[];try{configuredMethods=JSON.parse(methodsRaw);if(!Array.isArray(configuredMethods))configuredMethods=[];}catch{}
+  const paymentButtons=[];
+  if(configuredMethods.length){for(const method of configuredMethods){const match=String(method.label||method.name||"Metode").match(/^\\{:([A-Za-z0-9_-]{1,32}):\\}\\s*(.*)$/);const label=(match?(match[2]||method.name):method.label||method.name||"Metode").trim().slice(0,80)||String(method.name).slice(0,80);const button={type:2,style:1,label,custom_id:"payment_method_custom:"+method.id+":"+orderId};if(match){const emoji=await paymentEmoji(env,String(match[1]).toUpperCase());if(emoji?.id)button.emoji=emoji;}paymentButtons.push(button);}}
+  else paymentButtons.push({type:2,style:1,label:"QRIS",emoji:await paymentEmoji(env,"QRIS"),custom_id:"payment_method_criss:"+orderId},{type:2,style:1,label:"Bank Jago",emoji:await paymentEmoji(env,"JAGO"),custom_id:"payment_method_bank:"+orderId});
+  const paymentRows=[];for(let i=0;i<paymentButtons.length;i+=5)paymentRows.push({type:1,components:paymentButtons.slice(i,i+5)});
+  paymentRows.push({type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"purchase_proof:"+orderId}]});
+  const paymentPayload={content:"Pesanan #"+orderId+" dibuat.",embeds:[{title:"IMAGE STORE",description:(text+"\\n\\n"+breakdown+"\\n\\n"+template(instructions,{user:"<@"+session.buyer_id+">",server:interaction.guild_id||"",product:product.name,price:rupiah(total),order_id:orderId,roblox_username:session.roblox_username})+"\\n\\nSetelah membayar, upload screenshot pembayaran di thread ini, lalu tekan tombol Kirim Bukti.").slice(0,4000),color:0xE53935}],components:paymentRows};
   const storeImage=await setting(env,"payment_store_image","");
   if(/^data:image\/(png|jpeg|webp);base64,/.test(storeImage)){
     const mime=storeImage.slice(5,storeImage.indexOf(";")),filename=mime==="image/png"?"image-store.png":mime==="image/webp"?"image-store.webp":"image-store.jpg";
@@ -440,6 +446,16 @@ export async function handlePurchaseInteraction(env, interaction, ctx) {
   if (type === 3 && customId === "purchase_product_select") {
     ctx.waitUntil(processSelect(env,interaction).catch(async e=>{console.error("Purchase selection failed",e);await followup(env,interaction,{content:"Gagal memproses pilihan produk. Coba ulangi atau hubungi admin."}).catch(()=>{});}));
     return Response.json({type:5,data:{flags:64}});
+  }
+  if(type===3&&customId.startsWith("payment_method_custom:")){
+    const parts=customId.split(":");const methodId=parts[1];
+    const raw=await setting(env,"payment_methods_json","[]");let methods=[];try{methods=JSON.parse(raw);if(!Array.isArray(methods))methods=[];}catch{}
+    const method=methods.find(item=>item.id===methodId);if(!method)return Response.json(componentResponse("Metode pembayaran sudah tidak tersedia."));
+    const payload={embeds:[{title:"Pembayaran "+String(method.name||"").slice(0,200),description:(method.instructions||"Silakan ikuti detail pembayaran pada gambar terlampir.").slice(0,4000),color:0xE53935}]};
+    const image=String(method.image||"");
+    if(/^data:image\/(png|jpeg|webp);base64,/.test(image)){const mime=image.slice(5,image.indexOf(";")),ext=mime==="image/png"?"png":mime==="image/webp"?"webp":"jpg",filename="payment-"+method.id+"."+ext;const bytes=Uint8Array.from(atob(image.slice(image.indexOf(",")+1)),ch=>ch.charCodeAt(0));payload.embeds[0].image={url:"attachment://"+filename};const form=new FormData();form.append("payload_json",JSON.stringify(payload));form.append("files[0]",new Blob([bytes],{type:mime}),filename);const response=await fetch("https://discord.com/api/v10/channels/"+interaction.channel_id+"/messages",{method:"POST",headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},body:form});if(!response.ok)throw new Error("Payment method image failed: HTTP "+response.status+" "+(await response.text()).slice(0,250));}
+    else await discordApi("/channels/"+interaction.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
+    return Response.json(componentResponse("Metode pembayaran "+method.name+" ditampilkan."));
   }
   if(type===3&&(customId.startsWith("payment_method_criss:")||customId.startsWith("payment_method_bank:"))){
     const method=customId.startsWith("payment_method_criss:")?"qris":"bank";
