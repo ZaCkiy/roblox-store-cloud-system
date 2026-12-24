@@ -1,0 +1,18 @@
+name = "roblox-store-cloud-system"
+main = "src/index.js"
+compatibility_date = "2026-12-24"
+
+[assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "roblox-store-db"
+database_id = "REPLACE_WITH_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[vars]
+APP_ENV = "production"
+STORE_CURRENCY = "IDR"
