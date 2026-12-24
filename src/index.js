@@ -160,7 +160,7 @@ async function adminApi(request, env, url) {
     if (!tx) return json({error:"Transaksi tidak ditemukan."},404);
     if (tx.status !== "pending") return json({error:"Hanya transaksi pending yang dapat diselesaikan."},409);
     const batch = await env.DB.batch([
-      env.DB.prepare("UPDATE products SET stock=stock-? WHERE id=? AND stock>=?").bind(tx.quantity,tx.product_id,tx.quantity),
+      env.DB.prepare("UPDATE products SET stock=stock-? WHERE id=? AND stock>=? AND EXISTS(SELECT 1 FROM transactions WHERE id=? AND status='pending')").bind(tx.quantity,tx.product_id,tx.quantity,id),
       env.DB.prepare("UPDATE transactions SET status='completed',staff_id=?,completed_by=?,completed_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending' AND changes()=1").bind(session.username,session.username,id)
     ]);
     if (Number(batch[0]?.meta?.changes || 0) !== 1 || Number(batch[1]?.meta?.changes || 0) !== 1) return json({error:"Stok tidak cukup atau transaksi sudah diproses."},409);
