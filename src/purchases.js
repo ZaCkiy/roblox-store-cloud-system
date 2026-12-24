@@ -40,7 +40,7 @@ async function processModal(env, interaction) {
   await discordApi(`/channels/${thread.id}/messages`, env.DISCORD_BOT_TOKEN, {
     method: "POST",
     body: JSON.stringify({
-      content: `${welcomeText}\\nPilih produk yang ingin dibeli.`.slice(0,1900),
+      content: `${welcomeText}\nPilih produk yang ingin dibeli.`.slice(0,1900),
       components: [{ type: 1, components: [{ type: 3, custom_id: "purchase_product_select", placeholder: "Pilih produk", min_values: 1, max_values: 1, options: products.results.map(p => ({ label: p.name.slice(0,100), description: `${rupiah(p.price_idr)} · Stok ${p.stock}`.slice(0,100), value: String(p.id) })) }] }]
     })
   });
