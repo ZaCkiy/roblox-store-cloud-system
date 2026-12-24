@@ -1,7 +1,8 @@
-import { discordApi } from "./discord.js";\nimport { rupiah } from "./store.js";
+import { discordApi } from "./discord.js";
+import { rupiah } from "./store.js";
 
 function template(text, values) {
-  return String(text || "").replace(/\\{(user|server|product|price|order_id|roblox_username)\\}/g, (_, key) => String(values[key] ?? ""));
+  return String(text || "").replace(/\{(user|server|product|price|order_id|roblox_username)\}/g, (_, key) => String(values[key] ?? ""));
 }
 function componentResponse(content) {
   return { type: 4, data: { content, flags: 64, allowed_mentions: { parse: [] } } };
@@ -24,7 +25,7 @@ async function processModal(env, interaction) {
   const roblox = String(values.find(x => x.custom_id === "roblox_username")?.value || "").trim();
   if (!/^[A-Za-z0-9_]{3,20}$/.test(roblox)) return followup(env, interaction, { content: "Username Roblox tidak valid. Gunakan 3-20 karakter huruf, angka, atau underscore." });
   const parent = await setting(env, "ticket_channel_id");
-  if (!/^\\d{15,22}$/.test(parent)) return followup(env, interaction, { content: "Channel tiket belum dikonfigurasi oleh admin." });
+  if (!/^\d{15,22}$/.test(parent)) return followup(env, interaction, { content: "Channel tiket belum dikonfigurasi oleh admin." });
   const products = await env.DB.prepare("SELECT id,name,price_idr,stock FROM products WHERE active=1 AND stock>0 ORDER BY name LIMIT 25").all();
   if (!products.results.length) return followup(env, interaction, { content: "Tidak ada produk tersedia" });
   const user = interaction.member?.user || interaction.user || {};
@@ -62,7 +63,7 @@ async function processSelect(env, interaction) {
   });
   await discordApi(`/channels/${channelId}/messages`,env.DISCORD_BOT_TOKEN,{
     method:"POST",
-    body:JSON.stringify({content:`Pesanan #${orderId} dibuat.\\n${text}\\n\\nInstruksi pembayaran:\\n${instructions}`,components:[{type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:`purchase_proof:${orderId}`}]}]})
+    body:JSON.stringify({content:`Pesanan #${orderId} dibuat.\n${text}\n\nInstruksi pembayaran:\n${instructions}`,components:[{type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:`purchase_proof:${orderId}`}]}]})
   });
   await followup(env,interaction,{content:`Produk ${product.name} dipilih. Silakan ikuti instruksi pembayaran di tiket.`});
 }
@@ -72,11 +73,11 @@ async function processProof(env, interaction, orderId) {
   if (!order) return followup(env,interaction,{content:"Pesanan tidak ditemukan atau bukan milikmu."});
   if (order.status !== "pending_payment") return followup(env,interaction,{content:"Pesanan ini sudah mengirim bukti atau sudah diproses."});
   const messages = await discordApi(`/channels/${order.ticket_channel_id}/messages?limit=50`,env.DISCORD_BOT_TOKEN);
-  const proofMessage = (messages || []).find(m => m.author?.id === user.id && (m.attachments || []).some(a => /^image\\//.test(a.content_type || "") || /\\.(png|jpe?g|webp|gif)(\\?|$)/i.test(a.url || "")));
-  const attachment = proofMessage?.attachments?.find(a => /^image\\//.test(a.content_type || "") || /\\.(png|jpe?g|webp|gif)(\\?|$)/i.test(a.url || ""));
+  const proofMessage = (messages || []).find(m => m.author?.id === user.id && (m.attachments || []).some(a => /^image\//.test(a.content_type || "") || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(a.url || "")));
+  const attachment = proofMessage?.attachments?.find(a => /^image\//.test(a.content_type || "") || /\.(png|jpe?g|webp|gif)(\?|$)/i.test(a.url || ""));
   if (!attachment) return followup(env,interaction,{content:"Bukti pembayaran belum ditemukan. Upload screenshot gambar di thread ini, lalu tekan tombol Kirim Bukti Pembayaran."});
   const buyerChannel = await setting(env,"buyer_list_channel_id");
-  if (!/^\\d{15,22}$/.test(buyerChannel)) return followup(env,interaction,{content:"Buyer List Channel belum dikonfigurasi admin. Hubungi admin toko."});
+  if (!/^\d{15,22}$/.test(buyerChannel)) return followup(env,interaction,{content:"Buyer List Channel belum dikonfigurasi admin. Hubungi admin toko."});
   await env.DB.prepare("UPDATE purchase_orders SET status='proof_submitted',proof_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending_payment'").bind(attachment.url,orderId).run();
   const payload = {
     embeds:[{title:`Bukti Pembayaran #${orderId}`,color:0x5865F2,fields:[
