@@ -255,8 +255,64 @@ async function processDone(env, interaction, orderId) {
   const doneText = template(doneTpl?.content || "Pembelian berhasil diproses. Username Roblox: {roblox_username}. Produk: {product}. Terima kasih, {user}.",{
     user:`<@${order.buyer_id}>`,server:interaction.guild_id||"",product:order.product_name,price:rupiah(order.total_idr),order_id:orderId,roblox_username:order.roblox_username
   });
-  await discordApi(`/channels/${order.ticket_channel_id}/messages`,env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:doneText.slice(0,1900),allowed_mentions:{parse:[]}})});
-  await followup(env,interaction,{content:`Pesanan #${orderId} selesai. Stok berkurang dan transaksi tercatat.`});
+  let dmSent = false;
+  let threadMessageSent = false;
+  let ticketDeleted = false;
+
+  // Send the completion notice to the buyer's personal Discord DM.
+  try {
+    const dm = await discordApi("/users/@me/channels",env.DISCORD_BOT_TOKEN,{
+      method:"POST",
+      body:JSON.stringify({recipient_id:order.buyer_id})
+    });
+    await discordApi(`/channels/${dm.id}/messages`,env.DISCORD_BOT_TOKEN,{
+      method:"POST",
+      body:JSON.stringify({content:doneText.slice(0,1900),allowed_mentions:{parse:[]}})
+    });
+    dmSent = true;
+  } catch (dmError) {
+    console.error("Order completed but buyer DM could not be delivered",{
+      orderId,
+      buyerId:order.buyer_id,
+      message:String(dmError?.message||dmError)
+    });
+  }
+
+  // Keep the same completion notice in the private ticket before removing it.
+  try {
+    await discordApi(`/channels/${order.ticket_channel_id}/messages`,env.DISCORD_BOT_TOKEN,{
+      method:"POST",
+      body:JSON.stringify({content:doneText.slice(0,1900),allowed_mentions:{parse:[]}})
+    });
+    threadMessageSent = true;
+  } catch (threadError) {
+    console.error("Order completed but ticket completion message failed",{
+      orderId,
+      ticketChannelId:order.ticket_channel_id,
+      message:String(threadError?.message||threadError)
+    });
+  }
+
+  // A completed private ticket must not remain accessible after the notice is sent.
+  try {
+    await discordApi(`/channels/${order.ticket_channel_id}`,env.DISCORD_BOT_TOKEN,{method:"DELETE"});
+    ticketDeleted = true;
+  } catch (deleteError) {
+    console.error("Order completed but private ticket deletion failed",{
+      orderId,
+      ticketChannelId:order.ticket_channel_id,
+      message:String(deleteError?.message||deleteError)
+    });
+  }
+
+  const deliveryStatus = [
+    dmSent ? "DM terkirim" : "DM gagal dikirim (kemungkinan DM pembeli tertutup)",
+    threadMessageSent ? "pesan tiket terkirim" : "pesan tiket gagal dikirim",
+    ticketDeleted ? "tiket privat dihapus" : "tiket privat gagal dihapus"
+  ].join(". ");
+  await followup(env,interaction,{
+    content:`Pesanan #${orderId} selesai. Stok berkurang dan transaksi tercatat. ${deliveryStatus}.`
+  });
 }
 export function purchaseModalResponse() {
   return {type:9,data:{custom_id:"purchase_roblox_modal",title:"Data Pembelian",components:[{type:1,components:[{type:4,custom_id:"roblox_username",label:"Username Roblox",style:1,min_length:3,max_length:20,required:true,placeholder:"Masukkan username Roblox"}]}]}};
