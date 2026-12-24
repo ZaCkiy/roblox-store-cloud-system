@@ -239,11 +239,13 @@ async function buildSlashCommands() {
     {type:1,name:"historis",description:"Lihat riwayat pembelianmu"},
     {type:1,name:"log",description:"Lihat log transaksi toko"},
     {type:1,name:"createcode",description:"Buat kode diskon baru",options:[
+      {type:3,name:"code",description:"Nama kode diskon, contoh RAMADAN2027",required:true,min_length:3,max_length:32},
       {type:10,name:"diskon",description:"Persentase diskon, 1 sampai 90",required:true,min_value:1,max_value:90},
       {type:3,name:"mulai_berlaku",description:"Tanggal mulai, format YYYY-MM-DD (opsional)",required:false},
       {type:3,name:"berakhir",description:"Tanggal berakhir, format YYYY-MM-DD (opsional)",required:false},
       {type:4,name:"batas_penggunaan",description:"Maksimal jumlah penggunaan (opsional)",required:false,min_value:1,max_value:2147483647}
-    ]}
+    ]},
+    {type:1,name:"dellcode",description:"Lihat dan nonaktifkan kode diskon aktif"}
   ];
 }
 
@@ -254,6 +256,18 @@ async function handleDiscord(request, env, ctx) {
   if (interaction.type === 1) return json({type:1});
   const purchaseResponse = await handlePurchaseInteraction(env, interaction, ctx);
   if (purchaseResponse) return purchaseResponse;
+  if (interaction.type === 3 && interaction.data?.custom_id === "dellcode_select") {
+    const member = interaction.member?.user || interaction.user || {};
+    const userId = member.id;
+    const adminRow = await env.DB.prepare("SELECT discord_id FROM store_admins WHERE discord_id=?").bind(userId).first().catch(()=>null);
+    const envAdmins = (env.ADMIN_DISCORD_IDS || "").split(",").map(x=>x.trim()).filter(Boolean);
+    if (!adminRow && !envAdmins.includes(userId)) return json({type:4,data:{content:"Kamu tidak memiliki izin untuk menonaktifkan kode diskon.",flags:64}});
+    const selectedId = interaction.data?.values?.[0];
+    const selected = await env.DB.prepare("SELECT code FROM discount_codes WHERE id=? AND active=1").bind(selectedId).first().catch(()=>null);
+    if (!selected) return json({type:4,data:{content:"Kode tidak ditemukan atau sudah tidak aktif.",flags:64}});
+    await env.DB.prepare("UPDATE discount_codes SET active=0 WHERE id=? AND active=1").bind(selectedId).run();
+    return json({type:7,data:{content:"Kode **"+selected.code+"** berhasil dinonaktifkan.",components:[]}});
+  }
   if (interaction.type !== 2) return json({type:4,data:{content:"Interaksi belum didukung.",flags:64}});
   const name = interaction.data?.name;
   const options = interaction.data?.options || [];
@@ -268,10 +282,11 @@ async function handleDiscord(request, env, ctx) {
   const allowed = (accessType === "everyone") ||
     (accessType === "admin" && isAdmin) ||
     (accessType === "specific" && (isAdmin || allowedIds.includes(userId))) ||
-    (!permission && (name === "sales" ? isAdmin : name === "dashboard" || name === "log" || name === "createcode" ? isAdmin : false));
+    (!permission && (name === "sales" ? isAdmin : name === "dashboard" || name === "log" || name === "createcode" || name === "dellcode" ? isAdmin : false));
   if (!allowed) return json({type:4,data:{content:"Gagal. Kamu tidak memiliki izin untuk menggunakan command ini.",flags:64}});
   if (name === "createcode") {
     const getOption = key => options.find(option => option.name === key)?.value;
+    const code = String(getOption("code") || "").trim().toUpperCase();
     const percent = Number(getOption("diskon"));
     const startRaw = String(getOption("mulai_berlaku") || "").trim();
     const endRaw = String(getOption("berakhir") || "").trim();
@@ -285,29 +300,20 @@ async function handleDiscord(request, env, ctx) {
     };
     const startsAt = parseDate(startRaw,false);
     const expiresAt = parseDate(endRaw,true);
-    if (!Number.isFinite(percent) || percent < 1 || percent > 90 || startsAt === undefined || expiresAt === undefined ||
+    if (!/^[A-Z0-9_-]{3,32}$/.test(code) || !Number.isFinite(percent) || percent < 1 || percent > 90 || startsAt === undefined || expiresAt === undefined ||
         (startsAt && expiresAt && new Date(startsAt) >= new Date(expiresAt)) ||
         (maxUses !== null && (!Number.isSafeInteger(maxUses) || maxUses < 1))) {
       return json({type:4,data:{content:"Data tidak valid. Diskon 1-90%, tanggal gunakan format YYYY-MM-DD dan tanggal mulai harus sebelum berakhir. Batas penggunaan minimal 1.",flags:64}});
     }
-    let code = "";
-    let created = false;
-    for (let attempt=0; attempt<5 && !created; attempt++) {
-      const token = crypto.randomUUID().replaceAll("-","").slice(0,8).toUpperCase();
-      code = "DC-" + token;
-      try {
-        await env.DB.prepare("INSERT INTO discount_codes(code,discount_percent,starts_at,expires_at,max_uses,active) VALUES(?,?,?,?,?,1)")
-          .bind(code,percent,startsAt,expiresAt,maxUses).run();
-        created = true;
-      } catch (error) {
-        const existing = await env.DB.prepare("SELECT id FROM discount_codes WHERE code=?").bind(code).first().catch(()=>null);
-        if (!existing) {
-          console.error("Create discount code failed",error);
-          return json({type:4,data:{content:"Gagal membuat kode diskon. Coba lagi atau hubungi owner.",flags:64}});
-        }
-      }
+    try {
+      await env.DB.prepare("INSERT INTO discount_codes(code,discount_percent,starts_at,expires_at,max_uses,active) VALUES(?,?,?,?,?,1)")
+        .bind(code,percent,startsAt,expiresAt,maxUses).run();
+    } catch (error) {
+      const existing = await env.DB.prepare("SELECT id FROM discount_codes WHERE code=?").bind(code).first().catch(()=>null);
+      if (existing) return json({type:4,data:{content:"Kode **"+code+"** sudah terdaftar. Gunakan nama kode lain.",flags:64}});
+      console.error("Create discount code failed",error);
+      return json({type:4,data:{content:"Gagal membuat kode diskon. Coba lagi atau hubungi owner.",flags:64}});
     }
-    if (!created) return json({type:4,data:{content:"Gagal membuat kode unik. Silakan coba lagi.",flags:64}});
     const dateLabel = value => value ? new Date(value).toLocaleString("id-ID",{timeZone:"Asia/Jakarta",dateStyle:"medium"}) : "Tidak dibatasi";
     const limitLabel = maxUses === null ? "Tidak dibatasi" : String(maxUses) + " kali";
     const content = [
@@ -320,6 +326,14 @@ async function handleDiscord(request, env, ctx) {
       "Kode berlaku untuk semua produk. Pembeli dapat memasukkannya saat membuat tiket."
     ].join("\n");
     return json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
+  }
+  if (name === "dellcode") {
+    const result = await env.DB.prepare("SELECT id,code,discount_percent,starts_at,expires_at,max_uses,used_count FROM discount_codes WHERE active=1 ORDER BY created_at DESC LIMIT 25").all();
+    const codes = result.results || [];
+    if (!codes.length) return json({type:4,data:{content:"Tidak ada kode diskon yang aktif.",flags:64}});
+    const lines = codes.map((item,index)=>String(index+1)+". **"+item.code+"** · "+item.discount_percent+"% · "+(item.used_count||0)+"/"+(item.max_uses===null?"∞":item.max_uses)+" penggunaan");
+    const options = codes.map(item=>({label:item.code,value:String(item.id),description:String(item.discount_percent)+"% diskon"}));
+    return json({type:4,data:{content:"**Kode diskon aktif**\n"+lines.join("\n")+"\n\nPilih kode di bawah untuk menonaktifkannya.",flags:64,components:[{type:1,components:[{type:3,custom_id:"dellcode_select",placeholder:"Pilih kode yang ingin dinonaktifkan",min_values:1,max_values:1,options}]}]}});
   }
   if (name === "dashboard") {
     await upsertDashboard(env, await buildDashboardEmbed(env));
