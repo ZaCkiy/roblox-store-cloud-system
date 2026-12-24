@@ -32,8 +32,19 @@ async function validDiscountCode(env, rawCode) {
   return {ok:true,code:row.code,percent:Number(row.discount_percent),id:Number(row.id)};
 }
 async function showProductPicker(env, channelId, session, notice="") {
+  if (session.discount_code) {
+    const currentCoupon = await validDiscountCode(env, session.discount_code);
+    if (!currentCoupon.ok) {
+      await env.DB.prepare("UPDATE purchase_sessions SET discount_code='',discount_percent=0 WHERE ticket_channel_id=? AND buyer_id=?")
+        .bind(channelId, session.buyer_id).run();
+      session = { ...session, discount_code:"", discount_percent:0 };
+      notice = (notice ? notice + "\\n\\n" : "") + currentCoupon.error + " Promo dihapus dari sesi. Harga kembali normal.";
+    } else {
+      session = { ...session, discount_code:currentCoupon.code, discount_percent:currentCoupon.percent };
+    }
+  }
   const productQuery=session.discount_code
-    ? "SELECT p.id,p.name,p.price_idr,p.stock,p.discount_percent FROM products p WHERE p.active=1 AND p.stock>0 AND (NOT EXISTS(SELECT 1 FROM discount_code_products d JOIN discount_codes c ON c.id=d.code_id WHERE c.code=? COLLATE NOCASE) OR EXISTS(SELECT 1 FROM discount_code_products d JOIN discount_codes c ON c.id=d.code_id WHERE c.code=? COLLATE NOCASE AND d.product_id=p.id)) ORDER BY p.name LIMIT 25"
+    ? "SELECT p.id,p.name,p.price_idr,p.stock,p.discount_percent FROM products p WHERE p.active=1 AND p.stock>0 AND (NOT EXISTS(SELECT 1 FROM discount_code_products d JOIN discount_codes c ON c.id=d.code_id WHERE c.code=? COLLATE NOCASE AND c.active=1) OR EXISTS(SELECT 1 FROM discount_code_products d JOIN discount_codes c ON c.id=d.code_id WHERE c.code=? COLLATE NOCASE AND c.active=1 AND d.product_id=p.id)) ORDER BY p.name LIMIT 25"
     : "SELECT id,name,price_idr,stock,discount_percent FROM products WHERE active=1 AND stock>0 ORDER BY name LIMIT 25";
   const products=session.discount_code
     ? await env.DB.prepare(productQuery).bind(session.discount_code,session.discount_code).all()
