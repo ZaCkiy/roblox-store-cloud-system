@@ -117,6 +117,8 @@ async function processProofUpload(env, interaction, orderId) {
   const reserved = await env.DB.prepare("UPDATE purchase_orders SET status='proof_submitted',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending_payment'").bind(orderId).run();
   if (Number(reserved.meta?.changes || 0)!==1) return followup(env,interaction,{content:"Bukti pesanan ini sudah dikirim atau sedang diproses."});
 
+  let buyerMessagePosted = false;
+  let proofUrlSaved = false;
   try {
     const source = await fetch(attachment.url);
     if (!source.ok) throw new Error(`Discord upload download failed: HTTP ${source.status}`);
@@ -145,16 +147,48 @@ async function processProofUpload(env, interaction, orderId) {
     const responseText = await response.text();
     if (!response.ok) throw new Error(`Discord Buyer List upload failed: HTTP ${response.status} ${responseText.slice(0,300)}`);
     const posted = JSON.parse(responseText);
-    const uploadedImage = posted.attachments?.find(file => file && (file.url || file.proxy_url));
-    const proofUrl = uploadedImage?.url || uploadedImage?.proxy_url;
-    if (!proofUrl) throw new Error("Discord did not return a persistent Buyer List attachment URL.");
+    buyerMessagePosted = true;
 
-    const saved = await env.DB.prepare("UPDATE purchase_orders SET proof_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'")
-      .bind(proofUrl,orderId).run();
-    if (Number(saved.meta?.changes || 0) !== 1) throw new Error("Proof image was uploaded, but its URL could not be saved to the purchase order.");
+    let uploadedImage = posted.attachments?.find(file => file && (file.url || file.proxy_url));
+    let proofUrl = uploadedImage?.url || uploadedImage?.proxy_url ||
+      posted.embeds?.find(embed => embed.title === `Bukti Pembayaran #${orderId}`)?.image?.url;
+
+    // Discord may omit attachment details from the initial response. Fetch the
+    // created message directly before treating URL persistence as a failure.
+    if (!proofUrl && posted.id) {
+      const confirmed = await discordApi(`/channels/${buyerChannel}/messages/${posted.id}`,env.DISCORD_BOT_TOKEN);
+      uploadedImage = confirmed.attachments?.find(file => file && (file.url || file.proxy_url));
+      proofUrl = uploadedImage?.url || uploadedImage?.proxy_url ||
+        confirmed.embeds?.find(embed => embed.title === `Bukti Pembayaran #${orderId}`)?.image?.url;
+    }
+
+    if (proofUrl && /^https?:\/\//i.test(proofUrl)) {
+      const saved = await env.DB.prepare("UPDATE purchase_orders SET proof_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'")
+        .bind(proofUrl,orderId).run();
+      if (Number(saved.meta?.changes || 0) === 1) {
+        proofUrlSaved = true;
+      } else {
+        const latest = await env.DB.prepare("SELECT proof_url FROM purchase_orders WHERE id=?").bind(orderId).first();
+        proofUrlSaved = Boolean(latest?.proof_url);
+      }
+    }
+    if (!proofUrlSaved) {
+      // Recover by the exact order embed if the first attachment response was incomplete.
+      await recoverProofUrl(env,{...order, id:orderId, proof_url:""});
+      proofUrlSaved = true;
+    }
+    if (!proofUrlSaved) throw new Error("Bukti sudah masuk Buyer List, tetapi URL belum tersimpan.");
   } catch (error) {
-    await env.DB.prepare("UPDATE purchase_orders SET status='pending_payment',proof_url=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'").bind(orderId).run().catch(()=>{});
-    throw error;
+    if (!buyerMessagePosted) {
+      await env.DB.prepare("UPDATE purchase_orders SET status='pending_payment',proof_url=NULL,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'").bind(orderId).run().catch(()=>{});
+      throw error;
+    }
+    // Once Discord accepted the proof message, never roll the order back or tell
+    // the buyer to upload again. Keep proof_submitted so an admin can recover it.
+    console.error("Proof delivered to Buyer List; URL persistence needs recovery",{orderId,message:String(error?.message||error)});
+    await recoverProofUrl(env,{...order,id:orderId,proof_url:""}).then(()=>{proofUrlSaved=true;}).catch(recoveryError=>{
+      console.error("Proof URL recovery deferred",{orderId,message:String(recoveryError?.message||recoveryError)});
+    });
   }
 
   // Upload and persistence have succeeded. Notifications are best-effort:
