@@ -7,8 +7,26 @@ export const USERS = [
     active: true,
     algorithm: "PBKDF2-SHA256",
     iterations: 100000,
-    salt: "subgvwl6SBTNgXUdwagcYA==",
-    passwordHash: "um39bqkjvJNFqhmDIHO2Ec25nY5ydYDPpMzvB8qPqZc="
+    salt: "iKbOAhbfN5tpcCM10QDN9Q==",
+    passwordHash: "nnsiL7jBWQF4OGBi/c8raT6SZtj0yOLpSGPmPjGpPiE="
+  },
+  {
+    username: "ilham",
+    role: "staff",
+    active: true,
+    algorithm: "PBKDF2-SHA256",
+    iterations: 100000,
+    salt: "6OtnaVNlAWKekUtzgd5mjw==",
+    passwordHash: "6mJOuO+rwSt9tkXpIBYN96bXL320lZweUAvnbUcGJPQ="
+  },
+  {
+    username: "ryyn",
+    role: "staff",
+    active: true,
+    algorithm: "PBKDF2-SHA256",
+    iterations: 100000,
+    salt: "UuS1+NOnvbrR9mCHm5eW2A==",
+    passwordHash: "MTBrcYYy7YspHVCmZyGINdiyUEW1C4rB489uf+i7PXo="
   }
 ];
 
