@@ -278,17 +278,7 @@ async function buildSlashCommands() {
       {type:3,name:"berakhir",description:"Tanggal berakhir, format YYYY-MM-DD (opsional)",required:false},
       {type:4,name:"batas_penggunaan",description:"Maksimal jumlah penggunaan (opsional)",required:false,min_value:1,max_value:2147483647}
     ]},
-    {type:1,name:"dell",description:"Reset kode, dashboard, log, historis, atau tiket",options:[
-      {type:1,name:"code",description:"Lihat dan nonaktifkan kode diskon aktif"},
-      {type:1,name:"dashboard",description:"Reset statistik dashboard ke nol"},
-      {type:1,name:"log",description:"Hapus seluruh log transaksi"},
-      {type:2,name:"historis",description:"Kelola historis transaksi player",options:[
-        {type:1,name:"player",description:"Hapus historis satu player",options:[
-          {type:6,name:"targetplayer",description:"Player yang historisnya akan dihapus",required:true}
-        ]}
-      ]},
-      {type:1,name:"tiket",description:"Tidak ada fungsi"}
-    ]}
+    {type:1,name:"dell",description:"Pilih beberapa command untuk menjalankan reset"}
   ];
 }
 
@@ -299,17 +289,69 @@ async function handleDiscord(request, env, ctx) {
   if (interaction.type === 1) return json({type:1});
   const purchaseResponse = await handlePurchaseInteraction(env, interaction, ctx);
   if (purchaseResponse) return purchaseResponse;
-  if (interaction.type === 3 && interaction.data?.custom_id === "dell_code_select") {
+  if (interaction.type === 3 && String(interaction.data?.custom_id || "").startsWith("dell_")) {
     const member = interaction.member?.user || interaction.user || {};
     const userId = member.id;
     const adminRow = await env.DB.prepare("SELECT discord_id FROM store_admins WHERE discord_id=?").bind(userId).first().catch(()=>null);
     const envAdmins = (env.ADMIN_DISCORD_IDS || "").split(",").map(x=>x.trim()).filter(Boolean);
-    if (!adminRow && !envAdmins.includes(userId)) return json({type:4,data:{content:"Kamu tidak memiliki izin untuk menonaktifkan kode diskon.",flags:64}});
-    const selectedId = interaction.data?.values?.[0];
-    const selected = await env.DB.prepare("SELECT code FROM discount_codes WHERE id=? AND active=1").bind(selectedId).first().catch(()=>null);
-    if (!selected) return json({type:4,data:{content:"Kode tidak ditemukan atau sudah tidak aktif.",flags:64}});
-    await env.DB.prepare("UPDATE discount_codes SET active=0 WHERE id=? AND active=1").bind(selectedId).run();
-    return json({type:7,data:{content:"Kode **"+selected.code+"** berhasil dinonaktifkan.",components:[]}});
+    if (!adminRow && !envAdmins.includes(userId)) return json({type:4,data:{content:"Kamu tidak memiliki izin untuk menjalankan /dell.",flags:64}});
+    const customId = String(interaction.data.custom_id);
+    const playerPicker = (prior="") => json({type:7,data:{content:(prior ? prior+"\n\n" : "")+"Pilih targetplayer yang historisnya akan dihapus.",components:[{type:1,components:[{type:5,custom_id:"dell_historis_player",placeholder:"Pilih targetplayer",min_values:1,max_values:1}]}]}});
+    const finishHistoris = async targetId => {
+      if (!/^\d{15,22}$/.test(String(targetId))) return json({type:4,data:{content:"Target player tidak valid.",flags:64}});
+      const result = await env.DB.batch([
+        env.DB.prepare("UPDATE purchase_orders SET transaction_id=NULL WHERE transaction_id IN (SELECT id FROM transactions WHERE buyer_id=?)").bind(String(targetId)),
+        env.DB.prepare("DELETE FROM transactions WHERE buyer_id=?").bind(String(targetId))
+      ]);
+      await upsertDashboard(env, await buildDashboardEmbed(env));
+      return json({type:7,data:{content:"Historis transaksi <@"+targetId+"> berhasil dihapus. "+Number(result[1]?.meta?.changes||0)+" catatan dihapus.",components:[],allowed_mentions:{parse:[]}}});
+    };
+    if (customId === "dell_historis_player") {
+      const targetId = interaction.data?.values?.[0];
+      return finishHistoris(targetId);
+    }
+    if (customId.startsWith("dell_code_select")) {
+      const selectedId = interaction.data?.values?.[0];
+      const selected = await env.DB.prepare("SELECT code FROM discount_codes WHERE id=? AND active=1").bind(selectedId).first().catch(()=>null);
+      if (!selected) return json({type:4,data:{content:"Kode tidak ditemukan atau sudah tidak aktif.",flags:64}});
+      await env.DB.prepare("UPDATE discount_codes SET active=0 WHERE id=? AND active=1").bind(selectedId).run();
+      const prior = "Kode **"+selected.code+"** berhasil dinonaktifkan.";
+      return customId.split(":")[1] === "h" ? playerPicker(prior) : json({type:7,data:{content:prior,components:[]}});
+    }
+    if (customId === "dell_action_select") {
+      const selected = interaction.data?.values || [];
+      const messages = [];
+      if (selected.includes("dashboard")) {
+        await env.DB.batch([
+          env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('dashboard_reset_at',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP"),
+          env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('operational_status','OPEN',CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value='OPEN',updated_at=CURRENT_TIMESTAMP")
+        ]);
+        await upsertDashboard(env, await buildDashboardEmbed(env));
+        messages.push("Statistik dashboard direset. Status toko OPEN. Riwayat transaksi asli tetap tersimpan.");
+      }
+      if (selected.includes("log")) {
+        const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM transactions").first();
+        await env.DB.batch([
+          env.DB.prepare("UPDATE purchase_orders SET transaction_id=NULL WHERE transaction_id IN (SELECT id FROM transactions)"),
+          env.DB.prepare("DELETE FROM transactions")
+        ]);
+        await upsertDashboard(env, await buildDashboardEmbed(env));
+        messages.push("Seluruh log transaksi dihapus. "+Number(count?.n||0)+" catatan dihapus.");
+      }
+      const wantsCode = selected.includes("code");
+      const wantsHistoris = selected.includes("historis");
+      if (wantsCode) {
+        const result = await env.DB.prepare("SELECT id,code,discount_percent FROM discount_codes WHERE active=1 ORDER BY created_at DESC LIMIT 25").all();
+        const codes = result.results || [];
+        if (!codes.length) messages.push("Tidak ada kode diskon aktif.");
+        else return json({type:7,data:{content:messages.join("\n")+"\n\nPilih kode diskon yang ingin dinonaktifkan.",components:[{type:1,components:[{type:3,custom_id:"dell_code_select"+(wantsHistoris?":h":""),placeholder:"Pilih kode diskon",min_values:1,max_values:1,options:codes.map(item=>({label:item.code,value:String(item.id),description:String(item.discount_percent)+"% diskon"}))}]}]}});
+      }
+      if (wantsHistoris) return playerPicker(messages.join("\n"));
+      const noOp = selected.filter(value=>!["dashboard","log","code","historis"].includes(value));
+      if (noOp.length) messages.push("Tidak ada aturan reset untuk: "+noOp.map(x=>"/"+x).join(", ")+". Tidak ada tindakan untuk command tersebut.");
+      if (!messages.length) messages.push("Tidak ada tindakan reset yang dijalankan.");
+      return json({type:7,data:{content:messages.join("\n"),components:[]}});
+    }
   }
   if (interaction.type !== 2) return json({type:4,data:{content:"Interaksi belum didukung.",flags:64}});
   const name = interaction.data?.name;
@@ -368,6 +410,14 @@ async function handleDiscord(request, env, ctx) {
     return json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
   }
   if (name === "dell") {
+    const commands = await buildSlashCommands();
+    const dynamicOptions = commands
+      .filter(command => command.name !== "dell")
+      .map(command => ({label:"/"+command.name,value:command.name,description:String(command.description||"").slice(0,100)}));
+    dynamicOptions.push({label:"Kode diskon",value:"code",description:"Pilih dan nonaktifkan kode diskon aktif"});
+    const uniqueOptions = dynamicOptions.slice(0,25);
+    return json({type:4,data:{content:"Pilih satu atau beberapa command yang ingin diproses. Command tanpa aturan khusus akan bernilai null dan dilewati.",flags:64,components:[{type:1,components:[{type:3,custom_id:"dell_action_select",placeholder:"Pilih command",min_values:1,max_values:uniqueOptions.length,options:uniqueOptions}]}]}});
+    /* legacy */
     const action = options[0];
     if (!action) return json({type:4,data:{content:"Pilih subcommand /dell yang ingin dijalankan.",flags:64}});
     if (action.name === "code") {
@@ -408,6 +458,7 @@ async function handleDiscord(request, env, ctx) {
     }
     if (action.name === "tiket") return json({type:4,data:{content:"null",flags:64}});
     return json({type:4,data:{content:"Subcommand /dell tidak dikenal.",flags:64}});
+    */
   }
   if (name === "dashboard") {
     await upsertDashboard(env, await buildDashboardEmbed(env));
