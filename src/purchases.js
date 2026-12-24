@@ -124,9 +124,9 @@ async function processSelect(env, interaction) {
   const tpl=await env.DB.prepare("SELECT content FROM text_templates WHERE template_key='payment_prompt'").first();
   const breakdown="Harga awal: "+rupiah(base)+"\nDiskon produk: -"+rupiah(productDiscount)+" ("+Number(product.discount_percent||0)+"%)"+(coupon.percent?"\nKode "+coupon.code+": -"+rupiah(codeDiscount)+" ("+coupon.percent+"%)":"")+"\n**Total bayar: "+rupiah(total)+"**";
   const text=template(tpl?.content||"Hai {user}, silakan bayar {price} untuk {product}. Upload bukti pembayaran di thread ini lalu tekan tombol Kirim Bukti.",{user:"<@"+session.buyer_id+">",server:interaction.guild_id||"",product:product.name,price:rupiah(total),order_id:orderId,roblox_username:session.roblox_username});
-  const paymentPayload={content:("Pesanan #"+orderId+" dibuat.\\n"+text+"\\n\\n"+breakdown+"\\n\\nInstruksi pembayaran:\\n"+instructions).slice(0,1900),components:[{type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"purchase_proof:"+orderId}]}]};
+  const paymentPayload={content:("Pesanan #"+orderId+" dibuat.\n"+text+"\n\n"+breakdown+"\n\nInstruksi pembayaran:\n"+instructions).slice(0,1900),components:[{type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"purchase_proof:"+orderId}]}]};
   const qrisImage=await setting(env,"payment_qris_image","");
-  if(/^data:image\\/(png|jpeg|webp);base64,/.test(qrisImage)){
+  if(/^data:image\/(png|jpeg|webp);base64,/.test(qrisImage)){
     const encoded=qrisImage.slice(qrisImage.indexOf(",")+1);
     const bytes=Uint8Array.from(atob(encoded),character=>character.charCodeAt(0));
     const mime=qrisImage.slice(5,qrisImage.indexOf(";"));
