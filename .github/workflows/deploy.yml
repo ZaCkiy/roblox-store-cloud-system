@@ -4,6 +4,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: roblox-store-cloud-system-production
+  cancel-in-progress: false
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
@@ -13,6 +17,11 @@ jobs:
         with:
           node-version: 22
       - run: npm install
+      - name: Validate JavaScript syntax
+        run: |
+          for file in src/*.js scripts/*.js; do
+            node --check "$file"
+          done
       - name: Apply D1 migrations
         run: npx wrangler d1 migrations apply roblox-store-db --remote
         env:
