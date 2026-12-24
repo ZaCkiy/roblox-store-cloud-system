@@ -1,0 +1,74 @@
+name: Generate Admin Password Hash
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Generate hash and update admin account
+        env:
+          ADMIN_PASSWORD: ${{ secrets.INITIAL_ADMIN_PASSWORD }}
+        run: |
+          node --input-type=module <<'NODE'
+          import { randomBytes, pbkdf2Sync } from 'node:crypto';
+          import { readFileSync, writeFileSync } from 'node:fs';
+
+          const password = process.env.ADMIN_PASSWORD;
+          if (!password || password.length < 12) {
+            throw new Error('INITIAL_ADMIN_PASSWORD kosong atau kurang dari 12 karakter.');
+          }
+
+          const salt = randomBytes(16);
+          const hash = pbkdf2Sync(password, salt, 310000, 32, 'sha256');
+
+          const record = {
+            username: 'jackiy',
+            role: 'owner',
+            active: true,
+            algorithm: 'PBKDF2-SHA256',
+            iterations: 310000,
+            salt: salt.toString('base64'),
+            passwordHash: hash.toString('base64')
+          };
+
+          const file = 'src/users.js';
+          let source = readFileSync(file, 'utf8');
+          const start = source.indexOf('export const USERS = [');
+          const end = source.indexOf('];', start);
+          if (start < 0 || end < 0) {
+            throw new Error('Struktur USERS di src/users.js tidak ditemukan.');
+          }
+
+          const object = [
+            'export const USERS = [',
+            '  {',
+            `    username: "${record.username}",`,
+            `    role: "${record.role}",`,
+            `    active: ${record.active},`,
+            `    algorithm: "${record.algorithm}",`,
+            `    iterations: ${record.iterations},`,
+            `    salt: "${record.salt}",`,
+            `    passwordHash: "${record.passwordHash}"`,
+            '  }',
+            ']'
+          ].join('\\n');
+
+          source = source.slice(0, start) + object + source.slice(end + 1);
+          writeFileSync(file, source);
+          NODE
+
+      - name: Commit updated admin hash
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add src/users.js
+          git commit -m "Update initial admin password hash"
+          git push
