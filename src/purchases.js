@@ -143,7 +143,7 @@ async function processSelect(env, interaction) {
   const instructions=await setting(env,"payment_instructions","Silakan lakukan pembayaran sesuai instruksi admin toko.");
   const tpl=await env.DB.prepare("SELECT content FROM text_templates WHERE template_key='payment_prompt'").first();
   const breakdown="Harga awal: "+rupiah(base)+(Number(product.discount_percent||0)>0?"\nDiskon produk: -"+rupiah(productDiscount)+" ("+Number(product.discount_percent)+"%)":"")+(coupon.percent>0&&codeDiscount>0?"\nDiskon kode "+coupon.code+": -"+rupiah(codeDiscount)+" ("+coupon.percent+"%)":"")+"\n**Total bayar: "+rupiah(total)+"**";
-  const text=template(tpl?.content||"Hai {user}, silakan bayar {price} untuk {product}.",{user:"<@"+session.buyer_id+">",server:interaction.guild_id||"",product:product.name,price:rupiah(total),order_id:orderId,roblox_username:session.roblox_username});
+  const text=template(tpl?.content||"Hai {user}, silakan bayar {price} untuk {product}.",{user:"**<@"+session.buyer_id+">**",server:interaction.guild_id||"",product:product.name,price:rupiah(total),order_id:orderId,roblox_username:session.roblox_username});
   const methodsIntro=template(await setting(env,"payment_methods_intro","Instruksi pembayaran. Silakan pilih metode pembayaran di bawah ini."),{user:"<@"+session.buyer_id+">",server:interaction.guild_id||"",product:product.name,price:rupiah(total),order_id:orderId,roblox_username:session.roblox_username});
   const afterPayment=template(await setting(env,"payment_after_text","Setelah membayar, upload screenshot pembayaran di thread ini."),{user:"<@"+session.buyer_id+">",server:interaction.guild_id||"",product:product.name,price:rupiah(total),order_id:orderId,roblox_username:session.roblox_username});
   const methodsRaw=await setting(env,"payment_methods_json","[]");let configuredMethods=[];try{configuredMethods=JSON.parse(methodsRaw);if(!Array.isArray(configuredMethods))configuredMethods=[];}catch{}
@@ -152,17 +152,23 @@ async function processSelect(env, interaction) {
 
   const paymentRows=[];for(let i=0;i<paymentButtons.length;i+=5)paymentRows.push({type:1,components:paymentButtons.slice(i,i+5)});
   paymentRows.push({type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"purchase_proof:"+orderId}]});
-  const paymentPayload={content:"Pesanan #"+orderId+" dibuat.",embeds:[{title:"IMAGE STORE",description:(text+"\\n\\n"+breakdown+"\\n\\n"+methodsIntro).slice(0,4000),color:0xE53935}],components:paymentButtons.length?paymentRows.slice(0,-1):[]};
+  const paymentDescription=(text+"\n"+breakdown+"\n\n"+methodsIntro+"\n\n"+afterPayment).slice(0,4000);
+  const paymentEmbeds=[];
   const storeImage=await setting(env,"payment_store_image","");
+  let imageUpload=null;
   if(/^data:image\/(png|jpeg|webp);base64,/.test(storeImage)){
     const mime=storeImage.slice(5,storeImage.indexOf(";")),filename=mime==="image/png"?"image-store.png":mime==="image/webp"?"image-store.webp":"image-store.jpg";
     const bytes=Uint8Array.from(atob(storeImage.slice(storeImage.indexOf(",")+1)),c=>c.charCodeAt(0));
-    paymentPayload.embeds[0].image={url:"attachment://"+filename};
-    const form=new FormData();form.append("payload_json",JSON.stringify(paymentPayload));form.append("files[0]",new Blob([bytes],{type:mime}),filename);
+    paymentEmbeds.push({image:{url:"attachment://"+filename}});
+    imageUpload={mime,filename,bytes};
+  }
+  paymentEmbeds.push({description:paymentDescription,color:0xE53935});
+  const paymentPayload={embeds:paymentEmbeds,components:paymentRows};
+  if(imageUpload){
+    const form=new FormData();form.append("payload_json",JSON.stringify(paymentPayload));form.append("files[0]",new Blob([imageUpload.bytes],{type:imageUpload.mime}),imageUpload.filename);
     const response=await fetch("https://discord.com/api/v10/channels/"+channelId+"/messages",{method:"POST",headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},body:form});
     if(!response.ok)throw new Error("Discord payment message failed: HTTP "+response.status+" "+(await response.text()).slice(0,300));
   }else await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(paymentPayload)});
-  await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:afterPayment,components:[{type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"purchase_proof:"+orderId}]}]})});
   await followup(env,interaction,{content:"Produk "+product.name+" dipilih. Total pembayaran "+rupiah(total)+". Silakan ikuti instruksi pembayaran di tiket."});
 }
 function proofUploadModal(orderId) {
