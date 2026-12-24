@@ -95,14 +95,14 @@ export async function runCommandAction(env, action) {
   }
   if (action === "stock_list") {
     const rows = await env.DB.prepare("SELECT name,stock,price_idr,discount_percent FROM products WHERE active=1 ORDER BY name").all();
-    return rows.results.length ? `**Stok Produk**\\n${rows.results.map(x=>{
+    return rows.results.length ? `**Stok Produk**\n${rows.results.map(x=>{
       const base = Number(x.price_idr);
       const percent = Number(x.discount_percent || 0);
       const finalPrice = Math.round(base * (1 - percent / 100));
       return percent > 0
         ? `• ${x.name}: ${x.stock} · ~~${rupiah(base)}~~ → ${rupiah(finalPrice)} (diskon produk ${percent}%)`
         : `• ${x.name}: ${x.stock} · ${rupiah(base)}`;
-    }).join("\\n")}` : "Belum ada produk aktif.";
+    }).join("\n")}` : "Belum ada produk aktif.";
   }
   return "Aksi belum tersedia.";
 }
