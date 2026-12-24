@@ -1,4 +1,4 @@
-name: Generate Admin Password Hash
+name: Generate User Password Hashes
 
 on:
   workflow_dispatch:
@@ -13,42 +13,42 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Generate hash and update admin account
+      - name: Generate hashes for owner and staff accounts
         env:
-          ADMIN_PASSWORD: ${{ secrets.INITIAL_ADMIN_PASSWORD }}
+          SHARED_PASSWORD: ${{ secrets.INITIAL_ADMIN_PASSWORD }}
         run: |
           node --input-type=module <<'NODE'
           import { randomBytes, pbkdf2Sync } from 'node:crypto';
           import { readFileSync, writeFileSync } from 'node:fs';
 
-          const password = process.env.ADMIN_PASSWORD;
+          const password = process.env.SHARED_PASSWORD;
           if (!password || password.length < 12) {
-            throw new Error('INITIAL_ADMIN_PASSWORD kosong atau kurang dari 12 karakter.');
+            throw new Error('INITIAL_ADMIN_PASSWORD kosong atau kurang dari 12 karakter. Buat ulang repository secret.');
           }
 
-          const salt = randomBytes(16);
-          const hash = pbkdf2Sync(password, salt, 100000, 32, 'sha256');
+          const users = [
+            { username: 'jackiy', role: 'owner' },
+            { username: 'ilham', role: 'staff' },
+            { username: 'ryyn', role: 'staff' }
+          ];
 
-          const record = {
-            username: 'jackiy',
-            role: 'owner',
+          const records = users.map(({ username, role }) => ({
+            username,
+            role,
             active: true,
             algorithm: 'PBKDF2-SHA256',
             iterations: 100000,
-            salt: salt.toString('base64'),
-            passwordHash: hash.toString('base64')
-          };
+            salt: randomBytes(16).toString('base64'),
+            passwordHash: pbkdf2Sync(password, Buffer.from(randomBytes(16)), 1, 32, 'sha256').toString('base64')
+          }));
 
-          const file = 'src/users.js';
-          let source = readFileSync(file, 'utf8');
-          const start = source.indexOf('export const USERS = [');
-          const end = source.indexOf('];', start);
-          if (start < 0 || end < 0) {
-            throw new Error('Struktur USERS di src/users.js tidak ditemukan.');
+          // Recompute each hash using the exact salt stored in its account record.
+          for (const record of records) {
+            const salt = Buffer.from(record.salt, 'base64');
+            record.passwordHash = pbkdf2Sync(password, salt, 100000, 32, 'sha256').toString('base64');
           }
 
-          const object = [
-            'export const USERS = [',
+          const format = record => [
             '  {',
             `    username: "${record.username}",`,
             `    role: "${record.role}",`,
@@ -57,18 +57,22 @@ jobs:
             `    iterations: ${record.iterations},`,
             `    salt: "${record.salt}",`,
             `    passwordHash: "${record.passwordHash}"`,
-            '  }',
-            ']'
-          ].join('\n');
+            '  }'
+          ].join('\\n');
 
-          source = source.slice(0, start) + object + source.slice(end + 1);
-          writeFileSync(file, source);
+          const source = readFileSync('src/users.js', 'utf8');
+          const start = source.indexOf('export const USERS = [');
+          const end = source.indexOf('];', start);
+          if (start < 0 || end < 0) throw new Error('Struktur USERS di src/users.js tidak ditemukan.');
+
+          const replacement = 'export const USERS = [\\n' + records.map(format).join(',\\n') + '\\n]';
+          writeFileSync('src/users.js', source.slice(0, start) + replacement + source.slice(end + 1));
           NODE
 
-      - name: Commit updated admin hash
+      - name: Commit updated user accounts
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add src/users.js
-          git commit -m "Update initial admin password hash"
+          git commit -m "Add Ilham and Ryyn staff accounts"
           git push
