@@ -90,11 +90,17 @@ async function paymentEmoji(env,name) {
       const response=await fetch("https://discord.com/api/v10/guilds/"+guildId+"/emojis",{headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN}});
       if(response.ok){
         const emojis=await response.json();
-        const match=(emojis||[]).find(item=>String(item.name||"").toUpperCase()===name);
-        if(match)return {id:match.id,name:match.name};
+        const match=(emojis||[]).find(item=>
+          item.id &&
+          String(item.name||"").toUpperCase()===name &&
+          item.available!==false
+        );
+        if(match)return {id:match.id,name:match.name,animated:Boolean(match.animated)};
       }
     }catch(error){console.error("Could not resolve payment emoji",name,error);}
   }
+  // Discord custom emoji are image assets. If the server emoji is unavailable,
+  // use a Unicode text emoji instead of sending an invalid custom emoji object.
   return {name:name==="QRIS"?"💳":"🏦"};
 }
 async function processSelect(env, interaction) {
