@@ -82,7 +82,8 @@ async function adminApi(request, env, url) {
       ticketChannel: Boolean(d.settings.ticket_channel_id),
       buyerListChannel: Boolean(d.settings.buyer_list_channel_id)
     };
-    return json({ data:d, products:products.results, discountCodes:discountCodes.results, commands, admins:admins.results, permissions:permissions.results, templates:templates.results, transactions:transactions.results, transactionPlayers:transactionPlayers.results, fields:fields.results, integrations });
+    const paymentMethodsRow=await env.DB.prepare("SELECT value FROM settings WHERE key='payment_methods_json'").first();let paymentMethods=[];try{paymentMethods=JSON.parse(paymentMethodsRow?.value||"[]");if(!Array.isArray(paymentMethods))paymentMethods=[];}catch{}
+    return json({ paymentMethods, data:d, products:products.results, discountCodes:discountCodes.results, commands, admins:admins.results, permissions:permissions.results, templates:templates.results, transactions:transactions.results, transactionPlayers:transactionPlayers.results, fields:fields.results, integrations });
   }
   if (url.pathname === "/api/settings" && request.method === "POST") {
     const b = await request.json();
