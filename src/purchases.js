@@ -124,20 +124,16 @@ async function processSelect(env, interaction) {
   const tpl=await env.DB.prepare("SELECT content FROM text_templates WHERE template_key='payment_prompt'").first();
   const breakdown="Harga awal: "+rupiah(base)+(Number(product.discount_percent||0)>0?"\nDiskon produk: -"+rupiah(productDiscount)+" ("+Number(product.discount_percent)+"%)":"")+(coupon.percent>0&&codeDiscount>0?"\nDiskon kode "+coupon.code+": -"+rupiah(codeDiscount)+" ("+coupon.percent+"%)":"")+"\n**Total bayar: "+rupiah(total)+"**";
   const text=template(tpl?.content||"Hai {user}, silakan bayar {price} untuk {product}. Upload bukti pembayaran di thread ini lalu tekan tombol Kirim Bukti.",{user:"<@"+session.buyer_id+">",server:interaction.guild_id||"",product:product.name,price:rupiah(total),order_id:orderId,roblox_username:session.roblox_username});
-  const paymentPayload={content:("Pesanan #"+orderId+" dibuat.\n"+text+"\n\n"+breakdown+"\n\nInstruksi pembayaran:\n"+instructions).slice(0,1900),components:[{type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"purchase_proof:"+orderId}]}]};
-  const qrisImage=await setting(env,"payment_qris_image","");
-  if(/^data:image\/(png|jpeg|webp);base64,/.test(qrisImage)){
-    const encoded=qrisImage.slice(qrisImage.indexOf(",")+1);
-    const bytes=Uint8Array.from(atob(encoded),character=>character.charCodeAt(0));
-    const mime=qrisImage.slice(5,qrisImage.indexOf(";"));
-    const filename=mime==="image/png"?"qris.png":mime==="image/webp"?"qris.webp":"qris.jpg";
-    paymentPayload.embeds=[{title:"QRIS Pembayaran",image:{url:"attachment://"+filename}}];
+  const paymentPayload={content:"Pesanan #"+orderId+" dibuat.",embeds:[{description:(text+"\n\n"+breakdown+"\n\n"+template(instructions,{user:"<@"+session.buyer_id+">",server:interaction.guild_id||"",product:product.name,price:rupiah(total),order_id:orderId,roblox_username:session.roblox_username})+"\n\nSetelah membayar, upload screenshot pembayaran di thread ini, lalu tekan tombol Kirim Bukti.").slice(0,4000),color:0xE53935}],components:[{type:1,components:[{type:2,style:1,label:"Criss",emoji:{name:"💳"},custom_id:"payment_method_criss:"+orderId},{type:2,style:1,label:"Bank Jago",emoji:{name:"🏦"},custom_id:"payment_method_bank:"+orderId}]},{type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"purchase_proof:"+orderId}]}]};
+  const storeImage=await setting(env,"payment_store_image","");
+  if(/^data:image\/(png|jpeg|webp);base64,/.test(storeImage)){
+    const mime=storeImage.slice(5,storeImage.indexOf(";")),filename=mime==="image/png"?"image-store.png":mime==="image/webp"?"image-store.webp":"image-store.jpg";
+    const bytes=Uint8Array.from(atob(storeImage.slice(storeImage.indexOf(",")+1)),c=>c.charCodeAt(0));
+    paymentPayload.embeds[0].image={url:"attachment://"+filename};
     const form=new FormData();form.append("payload_json",JSON.stringify(paymentPayload));form.append("files[0]",new Blob([bytes],{type:mime}),filename);
     const response=await fetch("https://discord.com/api/v10/channels/"+channelId+"/messages",{method:"POST",headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},body:form});
-    if(!response.ok)throw new Error("Discord QRIS message failed: HTTP "+response.status+" "+(await response.text()).slice(0,300));
-  }else{
-    await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(paymentPayload)});
-  }
+    if(!response.ok)throw new Error("Discord payment message failed: HTTP "+response.status+" "+(await response.text()).slice(0,300));
+  }else await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(paymentPayload)});
   await followup(env,interaction,{content:"Produk "+product.name+" dipilih. Total pembayaran "+rupiah(total)+". Silakan ikuti instruksi pembayaran di tiket."});
 }
 function proofUploadModal(orderId) {
@@ -424,6 +420,21 @@ export async function handlePurchaseInteraction(env, interaction, ctx) {
   if (type === 3 && customId === "purchase_product_select") {
     ctx.waitUntil(processSelect(env,interaction).catch(async e=>{console.error("Purchase selection failed",e);await followup(env,interaction,{content:"Gagal memproses pilihan produk. Coba ulangi atau hubungi admin."}).catch(()=>{});}));
     return Response.json({type:5,data:{flags:64}});
+  }
+  if(type===3&&(customId.startsWith("payment_method_criss:")||customId.startsWith("payment_method_bank:"))){
+    const method=customId.startsWith("payment_method_criss:")?"criss":"bank";
+    const image=await setting(env,method==="criss"?"payment_criss_image":"payment_bank_image","");
+    const bankText=await setting(env,"payment_bank_text","");
+    const payload={embeds:[{title:method==="criss"?"Pembayaran Criss":"Rekening Bank Jago",description:method==="bank"&&!image?bankText:"Silakan gunakan detail pembayaran pada gambar berikut.",color:0xE53935}]};
+    if(/^data:image\/(png|jpeg|webp);base64,/.test(image)){
+      const mime=image.slice(5,image.indexOf(";")),filename=method+"-payment."+(mime==="image/png"?"png":mime==="image/webp"?"webp":"jpg");
+      const bytes=Uint8Array.from(atob(image.slice(image.indexOf(",")+1)),c=>c.charCodeAt(0));
+      payload.embeds[0].image={url:"attachment://"+filename};
+      const form=new FormData();form.append("payload_json",JSON.stringify(payload));form.append("files[0]",new Blob([bytes],{type:mime}),filename);
+      const response=await fetch("https://discord.com/api/v10/channels/"+interaction.channel_id+"/messages",{method:"POST",headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},body:form});
+      if(!response.ok)throw new Error("Payment method image failed: HTTP "+response.status);
+    }else await discordApi("/channels/"+interaction.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
+    return Response.json(componentResponse("Metode pembayaran ditampilkan."));
   }
   if (type === 3 && customId.startsWith("purchase_proof:")) {
     const id=customId.split(":")[1];
