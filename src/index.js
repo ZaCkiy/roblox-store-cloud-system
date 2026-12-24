@@ -60,11 +60,24 @@ async function adminApi(request, env, url) {
     await env.DB.batch(stmts);
     return json({ok:true});
   }
+  if (url.pathname === "/api/products" && request.method === "DELETE") {
+    const id = Number(url.searchParams.get("id"));
+    if (!Number.isSafeInteger(id) || id < 1) return json({error:"ID produk tidak valid."},400);
+    await env.DB.prepare("DELETE FROM products WHERE id=?").bind(id).run();
+    return json({ok:true});
+  }
   if (url.pathname === "/api/products" && request.method === "POST") {
     const b = await request.json();
     if (!b.name || !Number.isFinite(Number(b.price_idr)) || !Number.isFinite(Number(b.stock))) return json({error:"Nama, harga, dan stok wajib valid."},400);
-    await env.DB.prepare("INSERT INTO products(name,category,price_idr,stock,active) VALUES(?,?,?,?,1) ON CONFLICT(name) DO UPDATE SET category=excluded.category,price_idr=excluded.price_idr,stock=excluded.stock,active=1")
-      .bind(String(b.name).slice(0,80),String(b.category||"Robux").slice(0,40),Math.max(0,Math.floor(b.price_idr)),Math.max(0,Math.floor(b.stock))).run();
+    const icon = String(b.icon_data || "");
+    if (icon && (!/^data:image\\/(png|jpeg|webp|gif);base64,/.test(icon) || icon.length > 180000)) return json({error:"Icon harus berupa PNG/JPG/WEBP/GIF dan maksimal sekitar 130 KB."},400);
+    if (b.id) {
+      await env.DB.prepare("UPDATE products SET name=?,category=?,price_idr=?,stock=?,active=?,icon_data=? WHERE id=?")
+        .bind(String(b.name).slice(0,80),String(b.category||"Robux").slice(0,40),Math.max(0,Math.floor(b.price_idr)),Math.max(0,Math.floor(b.stock)),b.active===false?0:1,icon,Number(b.id)).run();
+    } else {
+      await env.DB.prepare("INSERT INTO products(name,category,price_idr,stock,active,icon_data) VALUES(?,?,?,?,1,?) ON CONFLICT(name) DO UPDATE SET category=excluded.category,price_idr=excluded.price_idr,stock=excluded.stock,active=1,icon_data=excluded.icon_data")
+        .bind(String(b.name).slice(0,80),String(b.category||"Robux").slice(0,40),Math.max(0,Math.floor(b.price_idr)),Math.max(0,Math.floor(b.stock)),icon).run();
+    }
     return json({ok:true});
   }
   if (url.pathname === "/api/commands" && request.method === "POST") {
