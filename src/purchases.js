@@ -151,25 +151,28 @@ async function processSelect(env, interaction) {
   if(configuredMethods.length){for(const method of configuredMethods){const rawLabel=String(method.label||method.name||"Metode");const tokenEnd=rawLabel.startsWith("{:")?rawLabel.indexOf(":}"): -1;const iconName=tokenEnd>2?rawLabel.slice(2,tokenEnd):"";const match=tokenEnd>2&&/^[A-Za-z0-9_-]{1,32}$/.test(iconName)?[null,iconName,rawLabel.slice(tokenEnd+2).trim()]:null;const label=(match?(match[2]||method.name):method.label||method.name||"Metode").trim().slice(0,80)||String(method.name).slice(0,80);const button={type:2,style:1,label,custom_id:"payment_method_custom:"+method.id+":"+orderId};if(match){const emoji=await paymentEmoji(env,String(match[1]).toUpperCase());if(emoji?.id)button.emoji=emoji;}paymentButtons.push(button);}}
 
   const paymentRows=[];for(let i=0;i<paymentButtons.length;i+=5)paymentRows.push({type:1,components:paymentButtons.slice(i,i+5)});
-  const paymentDescription=(text+"\n"+breakdown+"\n\n"+methodsIntro).slice(0,4000);
-  const paymentEmbeds=[];
   const storeImage=await setting(env,"payment_store_image","");
+  const containerComponents=[];
   let imageUpload=null;
-  if(/^data:image\/(png|jpeg|webp);base64,/.test(storeImage)){
+  if(/^data:image\\/(png|jpeg|webp);base64,/.test(storeImage)){
     const mime=storeImage.slice(5,storeImage.indexOf(";")),filename=mime==="image/png"?"image-store.png":mime==="image/webp"?"image-store.webp":"image-store.jpg";
     const bytes=Uint8Array.from(atob(storeImage.slice(storeImage.indexOf(",")+1)),c=>c.charCodeAt(0));
-    paymentEmbeds.push({image:{url:"attachment://"+filename}});
+    containerComponents.push({type:12,items:[{media:{url:"attachment://"+filename},description:"Image Store"}]});
     imageUpload={mime,filename,bytes};
   }
-  paymentEmbeds.push({description:paymentDescription,color:0xE53935});
-  const paymentPayload={embeds:paymentEmbeds,components:paymentRows};
+  containerComponents.push({type:10,content:(text+"\\n"+breakdown).slice(0,4000)});
+  containerComponents.push({type:14,divider:true,spacing:1});
+  containerComponents.push({type:10,content:methodsIntro.slice(0,4000)});
+  containerComponents.push(...paymentRows);
+  containerComponents.push({type:14,divider:true,spacing:1});
+  containerComponents.push({type:10,content:afterPayment.slice(0,4000)});
+  containerComponents.push({type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"purchase_proof:"+orderId}]});
+  const paymentPayload={flags:32768,allowed_mentions:{parse:[]},components:[{type:17,accent_color:0xE53935,components:containerComponents}]};
   if(imageUpload){
     const form=new FormData();form.append("payload_json",JSON.stringify(paymentPayload));form.append("files[0]",new Blob([imageUpload.bytes],{type:imageUpload.mime}),imageUpload.filename);
     const response=await fetch("https://discord.com/api/v10/channels/"+channelId+"/messages",{method:"POST",headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},body:form});
-    if(!response.ok)throw new Error("Discord payment message failed: HTTP "+response.status+" "+(await response.text()).slice(0,300));
+    if(!response.ok)throw new Error("Discord payment container failed: HTTP "+response.status+" "+(await response.text()).slice(0,300));
   }else await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(paymentPayload)});
-  const afterPayload={content:afterPayment.slice(0,1900),components:[{type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"purchase_proof:"+orderId}]}]};
-  await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(afterPayload)});
   await followup(env,interaction,{content:"Produk "+product.name+" dipilih. Total pembayaran "+rupiah(total)+". Silakan ikuti instruksi pembayaran di tiket."});
 }
 function proofUploadModal(orderId) {
