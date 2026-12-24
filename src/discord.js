@@ -14,7 +14,10 @@ export async function discordApi(path, token, options = {}) {
       status: response.status,
       response: body.slice(0, 1000)
     });
-    throw new Error(`Discord API ${response.status}: ${body.slice(0, 400)}`);
+    const error = new Error(`Discord API ${response.status}: ${body.slice(0, 400)}`);
+    error.status = response.status;
+    try { error.retryAfter = Number(JSON.parse(body).retry_after || 0); } catch {}
+    throw error;
   }
   return body ? JSON.parse(body) : null;
 }
@@ -30,8 +33,25 @@ export async function registerCommands(env, commands) {
   if (retainedGlobal.length !== (globalCommands || []).length) {
     await discordApi(`/applications/${env.DISCORD_APPLICATION_ID}/commands`, env.DISCORD_BOT_TOKEN, { method: "PUT", body: JSON.stringify(retainedGlobal) });
   }
-  // Replace the complete guild command set and verify the response.
-  const registered = await discordApi(`/applications/${env.DISCORD_APPLICATION_ID}/guilds/${env.DISCORD_GUILD_ID}/commands`, env.DISCORD_BOT_TOKEN, { method: "PUT", body: JSON.stringify(commands) });
+  // Avoid repeated bulk overwrites. Discord rate-limits command registration,
+  // so compare the current guild set and only PUT when the definitions changed.
+  const guildPath = `/applications/${env.DISCORD_APPLICATION_ID}/guilds/${env.DISCORD_GUILD_ID}/commands`;
+  const currentGuild = await discordApi(guildPath, env.DISCORD_BOT_TOKEN);
+  const signature = command => JSON.stringify({
+    type: command.type ?? 1,
+    name: command.name,
+    description: command.description || "",
+    options: command.options || [],
+    default_member_permissions: command.default_member_permissions ?? null,
+    dm_permission: command.dm_permission ?? null,
+    contexts: command.contexts ?? null,
+    integration_types: command.integration_types ?? null
+  });
+  const currentSignatures = (currentGuild || []).map(signature).sort();
+  const expectedSignatures = (commands || []).map(signature).sort();
+  const unchanged = currentSignatures.length === expectedSignatures.length &&
+    currentSignatures.every((value,index) => value === expectedSignatures[index]);
+  const registered = unchanged ? currentGuild : await discordApi(guildPath, env.DISCORD_BOT_TOKEN, { method: "PUT", body: JSON.stringify(commands) });
   const expected = new Set(commands.map(command => command.name));
   const actual = new Set((registered || []).map(command => command.name));
   if (expected.size !== actual.size || [...expected].some(name => !actual.has(name))) {
