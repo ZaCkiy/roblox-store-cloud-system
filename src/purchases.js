@@ -83,9 +83,30 @@ async function processProof(env, interaction, orderId) {
       /\.(png|jpe?g|webp|gif|bmp|heic|heif)$/i.test(filename) ||
       /\.(png|jpe?g|webp|gif|bmp|heic|heif)(?:[?#\s]|$)/i.test(urls);
   };
-  const proofMessage = (messages || []).find(m => m.author?.id === user.id && (m.attachments || []).some(isImageAttachment));
+  // A private purchase thread is already bound to this buyer's order. Do not rely
+  // on author matching here: Discord may return partial member data for thread messages.
+  const proofMessages = (Array.isArray(messages) ? messages : []).filter(m =>
+    Array.isArray(m.attachments) && m.attachments.some(isImageAttachment)
+  );
+  const proofMessage = proofMessages.find(m => String(m.author?.id || "") === String(order.buyer_id)) || proofMessages[0];
   const attachment = proofMessage?.attachments?.find(isImageAttachment);
-  if (!attachment) return followup(env,interaction,{content:"Bukti pembayaran belum ditemukan. Upload screenshot gambar di thread ini, lalu tekan tombol Kirim Bukti Pembayaran."});
+  if (!attachment) {
+    console.warn("Payment proof attachment not found", {
+      orderId,
+      channelId: order.ticket_channel_id,
+      messageCount: Array.isArray(messages) ? messages.length : -1,
+      buyerId: String(order.buyer_id),
+      messagesWithAttachments: (Array.isArray(messages) ? messages : []).filter(m => (m.attachments || []).length).map(m => ({
+        authorId: String(m.author?.id || ""),
+        attachmentCount: m.attachments.length,
+        attachments: m.attachments.map(a => ({
+          filename: String(a.filename || "").slice(0,120),
+          contentType: String(a.content_type || "").slice(0,80)
+        }))
+      }))
+    });
+    return followup(env,interaction,{content:"Bukti gambar belum terbaca oleh bot. Pastikan gambar dikirim sebagai lampiran langsung di thread tiket ini, bukan sebagai link. Jika sudah, coba tekan tombol sekali lagi."});
+  }
   const buyerChannel = await setting(env,"buyer_list_channel_id");
   if (!/^\d{15,22}$/.test(buyerChannel)) return followup(env,interaction,{content:"Buyer List Channel belum dikonfigurasi admin. Hubungi admin toko."});
   const submitted = await env.DB.prepare("UPDATE purchase_orders SET status='proof_submitted',proof_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending_payment'").bind(attachment.url,orderId).run();
