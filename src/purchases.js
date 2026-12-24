@@ -444,7 +444,7 @@ export async function handlePurchaseInteraction(env, interaction, ctx) {
       ? await setting(env,"payment_qris_text","")
       : await setting(env,"payment_bank_text","");
     const payload={embeds:[{title:method==="qris"?"Pembayaran QRIS":"Pembayaran Bank Jago",description:(instructions||"Silakan ikuti detail pembayaran pada gambar terlampir.").slice(0,4000),color:0xE53935}]};
-    if(/^data:image\\/(png|jpeg|webp);base64,/.test(image)){
+    if(/^data:image\/(png|jpeg|webp);base64,/.test(image)){
       const mime=image.slice(5,image.indexOf(";")),filename=method+"-payment."+(mime==="image/png"?"png":mime==="image/webp"?"webp":"jpg");
       const bytes=Uint8Array.from(atob(image.slice(image.indexOf(",")+1)),c=>c.charCodeAt(0));
       payload.embeds[0].image={url:"attachment://"+filename};
