@@ -4,6 +4,19 @@ import { rupiah } from "./store.js";
 function template(text, values) {
   return String(text || "").replace(/\{(user|server|product|price|order_id|roblox_username)\}/g, (_, key) => String(values[key] ?? ""));
 }
+function calculateFinalPrice(basePrice, productDiscountPercent=0, codeDiscountPercent=0) {
+  const base=Math.max(0,Number(basePrice)||0);
+  const afterProduct=Math.round(base*(1-(Number(productDiscountPercent)||0)/100));
+  const total=Math.max(0,Math.round(afterProduct*(1-(Number(codeDiscountPercent)||0)/100)));
+  return {base,afterProduct,total,productDiscount:base-afterProduct,codeDiscount:afterProduct-total};
+}
+function orderPriceFields(order) {
+  const fields=[{name:"Harga awal",value:rupiah(order.unit_price_idr),inline:true}];
+  if(Number(order.product_discount_idr||0)>0) fields.push({name:"Diskon produk",value:"-"+rupiah(order.product_discount_idr)+" ("+Number(order.product_discount_percent||0)+"%)",inline:true});
+  if(Number(order.code_discount_idr||0)>0) fields.push({name:"Diskon kode "+String(order.discount_code||""),value:"-"+rupiah(order.code_discount_idr)+" ("+Number(order.code_discount_percent||0)+"%)",inline:true});
+  fields.push({name:"Total bayar",value:rupiah(order.total_idr),inline:true});
+  return fields;
+}
 function componentResponse(content) {
   return { type: 4, data: { content, flags: 64, allowed_mentions: { parse: [] } } };
 }
@@ -54,8 +67,7 @@ async function showProductPicker(env, channelId, session, notice="") {
     return;
   }
   const productRows=products.results.map(p=>{
-    const afterProduct=Math.round(Number(p.price_idr)*(1-Number(p.discount_percent||0)/100));
-    const finalPrice=Math.round(afterProduct*(1-Number(session.discount_percent||0)/100));
+    const {total:finalPrice}=calculateFinalPrice(p.price_idr,p.discount_percent,session.discount_percent);
     const price=rupiah(finalPrice).replace(/[^0-9.,]/g,"");
     return {name:String(p.name||"Produk").replace(/[\r\n]/g," ").slice(0,28),price,stock:String(p.stock)};
   });
@@ -68,8 +80,7 @@ async function showProductPicker(env, channelId, session, notice="") {
   ].join("\n");
   const intro=notice || (session.discount_code ? "Kode **"+session.discount_code+"** aktif. Diskon kode "+session.discount_percent+"% diterapkan setelah diskon produk.\n\n" : "Pilih produk yang ingin dibeli. Kode diskon tidak digunakan.\n\n");
   const options=products.results.map(p=>{
-    const afterProduct=Math.round(Number(p.price_idr)*(1-Number(p.discount_percent||0)/100));
-    const finalPrice=Math.round(afterProduct*(1-Number(session.discount_percent||0)/100));
+    const {total:finalPrice}=calculateFinalPrice(p.price_idr,p.discount_percent,session.discount_percent);
     return {label:p.name.slice(0,100),description:(rupiah(finalPrice)+" · Stok "+p.stock).slice(0,100),value:String(p.id)};
   });
   await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:(intro+"\n```"+lines+"```").slice(0,1900),components:[{type:1,components:[{type:3,custom_id:"purchase_product_select",placeholder:"Pilih produk",min_values:1,max_values:1,options}]}]})});
@@ -131,10 +142,7 @@ async function processSelect(env, interaction) {
     const allowed=await env.DB.prepare("SELECT 1 FROM discount_code_products WHERE code_id=? AND product_id=?").bind(coupon.id,productId).first();
     if(restricted&&!allowed) return followup(env,interaction,{content:"Kode diskon ini tidak berlaku untuk produk yang dipilih. Pilih produk lain."});
   }
-  const base=Number(product.price_idr);
-  const afterProduct=Math.round(base*(1-Number(product.discount_percent||0)/100));
-  const total=Math.max(0,Math.round(afterProduct*(1-coupon.percent/100)));
-  const productDiscount=base-afterProduct, codeDiscount=afterProduct-total;
+  const {base,afterProduct,total,productDiscount,codeDiscount}=calculateFinalPrice(product.price_idr,product.discount_percent,coupon.percent);
   const orderId=crypto.randomUUID().replaceAll("-","").slice(0,16).toUpperCase();
   const args=[orderId,session.buyer_id,session.buyer_name,session.roblox_username,product.id,product.name,base,total,channelId,Number(product.discount_percent||0),coupon.code,coupon.percent,productDiscount,codeDiscount];
   const sql="INSERT INTO purchase_orders(id,buyer_id,buyer_name,roblox_username,product_id,product_name,quantity,unit_price_idr,total_idr,status,ticket_channel_id,product_discount_percent,discount_code,code_discount_percent,product_discount_idr,code_discount_idr) VALUES(?,?,?,?,?,?,1,?,?,'pending_payment',?,?,?,?,?,?)";
@@ -242,7 +250,7 @@ async function processProofUpload(env, interaction, orderId) {
         {name:"Pembeli",value:`${order.buyer_name} (<@${order.buyer_id}>)`,inline:true},
         {name:"Username Roblox",value:order.roblox_username,inline:true},
         {name:"Produk",value:order.product_name,inline:true},
-        {name:"Total",value:rupiah(order.total_idr),inline:true},
+        ...orderPriceFields(order),
         {name:"Waktu",value:new Date().toISOString(),inline:true}
       ],image:{url:`attachment://${filename}`}}],
       components:[{type:1,components:[{type:2,style:3,label:"Done · Pesanan selesai",custom_id:`purchase_done:${orderId}`}]}],
