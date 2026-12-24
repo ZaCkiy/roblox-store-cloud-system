@@ -16,3 +16,7 @@ migrations_dir = "migrations"
 [vars]
 APP_ENV = "production"
 STORE_CURRENCY = "IDR"
+
+[observability.logs]
+enabled = true
+invocation_logs = true
