@@ -20,54 +20,52 @@ async function setting(env, key, fallback = "") {
   const row = await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(key).first();
   return row?.value ?? fallback;
 }
-async function processModal(env, interaction) {
-  const values = (interaction.data?.components || []).flatMap(row => row.components || []);
-  const roblox = String(values.find(x => x.custom_id === "roblox_username")?.value || "").trim();
-  if (!/^[A-Za-z0-9_]{3,20}$/.test(roblox)) return followup(env, interaction, { content: "Username Roblox tidak valid. Gunakan 3-20 karakter huruf, angka, atau underscore." });
-  const parent = await setting(env, "ticket_channel_id");
-  if (!/^\d{15,22}$/.test(parent)) return followup(env, interaction, { content: "Channel tiket belum dikonfigurasi oleh admin." });
-  const products = await env.DB.prepare("SELECT id,name,price_idr,stock FROM products WHERE active=1 AND stock>0 ORDER BY name LIMIT 25").all();
-  if (!products.results.length) return followup(env, interaction, { content: "Tidak ada produk tersedia" });
-  const user = interaction.member?.user || interaction.user || {};
-  const thread = await discordApi(`/channels/${parent}/threads`, env.DISCORD_BOT_TOKEN, {
-    method: "POST", body: JSON.stringify({ name: `tiket-${String(user.username || "buyer").slice(0,60)}`, type: 12, invitable: false, auto_archive_duration: 1440 })
-  });
-  await discordApi(`/channels/${thread.id}/thread-members/${user.id}`, env.DISCORD_BOT_TOKEN, { method: "PUT", body: "{}" });
-  await env.DB.prepare("INSERT INTO purchase_sessions(ticket_channel_id,buyer_id,buyer_name,roblox_username) VALUES(?,?,?,?)")
-    .bind(thread.id,user.id,String(user.username || user.global_name || "Discord User").slice(0,100),roblox).run();
-  const welcome = await env.DB.prepare("SELECT content FROM text_templates WHERE template_key='ticket_welcome'").first();
-  const welcomeText = template(welcome?.content || "Halo {user}, selamat datang di tiket pembelian {server}.", {user:`<@${user.id}>`,server:interaction.guild_id||"",product:"",price:"",order_id:"",roblox_username:roblox});
-  await discordApi(`/channels/${thread.id}/messages`, env.DISCORD_BOT_TOKEN, {
-    method: "POST",
-    body: JSON.stringify({
-      content: `${welcomeText}\nPilih produk yang ingin dibeli.`.slice(0,1900),
-      components: [{ type: 1, components: [{ type: 3, custom_id: "purchase_product_select", placeholder: "Pilih produk", min_values: 1, max_values: 1, options: products.results.map(p => ({ label: p.name.slice(0,100), description: `${rupiah(p.price_idr)} · Stok ${p.stock}`.slice(0,100), value: String(p.id) })) }] }]
-    })
-  });
-  await followup(env, interaction, { content: `Tiket privat berhasil dibuat: <#${thread.id}>. Lanjutkan pemilihan produk di sana.` });
+async function validDiscountCode(env, rawCode) {
+  const code=String(rawCode||"").trim().toUpperCase();
+  if(!code) return {ok:true,code:"",percent:0};
+  const row=await env.DB.prepare("SELECT * FROM discount_codes WHERE code=? COLLATE NOCASE AND active=1").bind(code).first();
+  if(!row) return {ok:false,error:"Kode diskon tidak ditemukan atau sudah dinonaktifkan."};
+  const now=Date.now();
+  if(row.starts_at && new Date(row.starts_at).getTime()>now) return {ok:false,error:"Kode diskon belum memasuki masa berlaku."};
+  if(row.expires_at && new Date(row.expires_at).getTime()<=now) return {ok:false,error:"Masa berlaku kode diskon sudah berakhir."};
+  if(row.max_uses!==null && Number(row.used_count)>=Number(row.max_uses)) return {ok:false,error:"Batas penggunaan kode diskon sudah tercapai."};
+  return {ok:true,code:row.code,percent:Number(row.discount_percent),id:Number(row.id)};
 }
-async function processSelect(env, interaction) {
-  const user = interaction.member?.user || interaction.user || {};
-  const channelId = interaction.channel_id;
-  const session = await env.DB.prepare("SELECT * FROM purchase_sessions WHERE ticket_channel_id=? AND buyer_id=?").bind(channelId,user.id).first();
-  if (!session) return followup(env, interaction, { content: "Sesi tiket tidak ditemukan atau tiket ini bukan milikmu." });
-  const productId = Number(interaction.data?.values?.[0]);
-  if (!Number.isSafeInteger(productId)) return followup(env, interaction, { content: "Pilihan produk tidak valid." });
-  const product = await env.DB.prepare("SELECT id,name,price_idr,stock,active FROM products WHERE id=?").bind(productId).first();
-  if (!product || !product.active || product.stock < 1) return followup(env, interaction, { content: "Produk tidak tersedia atau stok habis. Silakan pilih produk lain." });
-  const orderId = crypto.randomUUID().replaceAll("-","").slice(0,16).toUpperCase();
-  await env.DB.prepare("INSERT INTO purchase_orders(id,buyer_id,buyer_name,roblox_username,product_id,product_name,quantity,unit_price_idr,total_idr,status,ticket_channel_id) VALUES(?,?,?,?,?,?,1,?,?, 'pending_payment',?)")
-    .bind(orderId,session.buyer_id,session.buyer_name,session.roblox_username,product.id,product.name,product.price_idr,product.price_idr,channelId).run();
-  const instructions = await setting(env,"payment_instructions","Silakan lakukan pembayaran sesuai instruksi admin toko.");
-  const tpl = await env.DB.prepare("SELECT content FROM text_templates WHERE template_key='payment_prompt'").first();
-  const text = template(tpl?.content || "Hai {user}, silakan bayar {price} untuk {product}. Upload bukti pembayaran di thread ini lalu tekan tombol Kirim Bukti.", {
-    user: `<@${session.buyer_id}>`, server: interaction.guild_id || "", product: product.name, price: rupiah(product.price_idr), order_id: orderId, roblox_username: session.roblox_username
+async function showProductPicker(env, channelId, session, notice="") {
+  const products=await env.DB.prepare("SELECT id,name,price_idr,stock,discount_percent FROM products WHERE active=1 AND stock>0 ORDER BY name LIMIT 25").all();
+  if(!products.results.length) {
+    await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:"Tidak ada produk tersedia saat ini."})});
+    return;
+  }
+  const lines=products.results.map(p=>{
+    const afterProduct=Math.round(Number(p.price_idr)*(1-Number(p.discount_percent||0)/100));
+    const finalPrice=Math.round(afterProduct*(1-Number(session.discount_percent||0)/100));
+    const productNote=Number(p.discount_percent)>0?"Harga normal "+rupiah(p.price_idr)+" → "+rupiah(afterProduct):"Harga "+rupiah(p.price_idr);
+    const codeNote=Number(session.discount_percent)>0?" → "+rupiah(finalPrice)+" (kode -"+session.discount_percent+"%)":"";
+    return "• **"+p.name+"**. "+productNote+codeNote+". Stok "+p.stock;
+  }).join("\n");
+  const intro=notice || (session.discount_code ? "Kode **"+session.discount_code+"** aktif. Diskon kode "+session.discount_percent+"% diterapkan setelah diskon produk.\n\n" : "Pilih produk yang ingin dibeli. Kode diskon tidak digunakan.\n\n");
+  const options=products.results.map(p=>{
+    const afterProduct=Math.round(Number(p.price_idr)*(1-Number(p.discount_percent||0)/100));
+    const finalPrice=Math.round(afterProduct*(1-Number(session.discount_percent||0)/100));
+    return {label:p.name.slice(0,100),description:(rupiah(finalPrice)+" · Stok "+p.stock).slice(0,100),value:String(p.id)};
   });
-  await discordApi(`/channels/${channelId}/messages`,env.DISCORD_BOT_TOKEN,{
-    method:"POST",
-    body:JSON.stringify({content:("Pesanan #"+orderId+" dibuat.\n"+text+"\n\nInstruksi pembayaran:\n"+instructions).slice(0,1900),components:[{type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"purchase_proof:"+orderId}]}]})
-  });
-  await followup(env,interaction,{content:`Produk ${product.name} dipilih. Silakan ikuti instruksi pembayaran di tiket.`});
+  await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:(intro+lines).slice(0,1900),components:[{type:1,components:[{type:3,custom_id:"purchase_product_select",placeholder:"Pilih produk",min_values:1,max_values:1,options}]}]})});
+}
+async function processModal(env, interaction) {
+  const values=(interaction.data?.components||[]).flatMap(row=>row.components||[]);
+  const roblox=String(values.find(x=>x.custom_id==="roblox_username")?.value||"").trim();
+  if(!/^[A-Za-z0-9_]{3,20}$/.test(roblox)) return followup(env,interaction,{content:"Username Roblox tidak valid. Gunakan 3-20 karakter huruf, angka, atau underscore."});
+  const parent=await setting(env,"ticket_channel_id");
+  if(!/^\d{15,22}$/.test(parent)) return followup(env,interaction,{content:"Channel tiket belum dikonfigurasi oleh admin."});
+  const user=interaction.member?.user||interaction.user||{};
+  const thread=await discordApi("/channels/"+parent+"/threads",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({name:"tiket-"+String(user.username||"buyer").slice(0,60),type:12,invitable:false,auto_archive_duration:1440})});
+  await discordApi("/channels/"+thread.id+"/thread-members/"+user.id,env.DISCORD_BOT_TOKEN,{method:"PUT",body:"{}"});
+  await env.DB.prepare("INSERT INTO purchase_sessions(ticket_channel_id,buyer_id,buyer_name,roblox_username) VALUES(?,?,?,?)").bind(thread.id,user.id,String(user.username||user.global_name||"Discord User").slice(0,100),roblox).run();
+  const welcome=await env.DB.prepare("SELECT content FROM text_templates WHERE template_key='ticket_welcome'").first();
+  const welcomeText=template(welcome?.content||"Halo {user}, selamat datang di tiket pembelian {server}.",{user:"<@"+user.id+">",server:interaction.guild_id||"",product:"",price:"",order_id:"",roblox_username:roblox});
+  await discordApi("/channels/"+thread.id+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:(welcomeText+"\n\nSebelum memilih produk, masukkan kode diskon jika punya. Langkah ini opsional.").slice(0,1900),components:[{type:1,components:[{type:2,style:1,label:"Masukkan Kode Diskon",custom_id:"purchase_code_entry"},{type:2,style:2,label:"Lewati",custom_id:"purchase_code_skip"}]}]})});
+  await followup(env,interaction,{content:"Tiket privat berhasil dibuat: <#"+thread.id+">. Masukkan kode diskon atau tekan Lewati di tiket."});
 }
 function proofUploadModal(orderId) {
   return {
