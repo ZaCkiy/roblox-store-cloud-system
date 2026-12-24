@@ -237,7 +237,13 @@ async function buildSlashCommands() {
     {type:1,name:"dashboard",description:"Perbarui dashboard toko"},
     {type:1,name:"tiket",description:"Buat tiket pembelian"},
     {type:1,name:"historis",description:"Lihat riwayat pembelianmu"},
-    {type:1,name:"log",description:"Lihat log transaksi toko"}
+    {type:1,name:"log",description:"Lihat log transaksi toko"},
+    {type:1,name:"createcode",description:"Buat kode diskon baru",options:[
+      {type:10,name:"diskon",description:"Persentase diskon, 1 sampai 90",required:true,min_value:1,max_value:90},
+      {type:3,name:"mulai_berlaku",description:"Tanggal mulai, format YYYY-MM-DD (opsional)",required:false},
+      {type:3,name:"berakhir",description:"Tanggal berakhir, format YYYY-MM-DD (opsional)",required:false},
+      {type:4,name:"batas_penggunaan",description:"Maksimal jumlah penggunaan (opsional)",required:false,min_value:1,max_value:2147483647}
+    ]}
   ];
 }
 
@@ -262,8 +268,59 @@ async function handleDiscord(request, env, ctx) {
   const allowed = (accessType === "everyone") ||
     (accessType === "admin" && isAdmin) ||
     (accessType === "specific" && (isAdmin || allowedIds.includes(userId))) ||
-    (!permission && (name === "sales" ? isAdmin : name === "dashboard" || name === "log" ? isAdmin : false));
+    (!permission && (name === "sales" ? isAdmin : name === "dashboard" || name === "log" || name === "createcode" ? isAdmin : false));
   if (!allowed) return json({type:4,data:{content:"Gagal. Kamu tidak memiliki izin untuk menggunakan command ini.",flags:64}});
+  if (name === "createcode") {
+    const getOption = key => options.find(option => option.name === key)?.value;
+    const percent = Number(getOption("diskon"));
+    const startRaw = String(getOption("mulai_berlaku") || "").trim();
+    const endRaw = String(getOption("berakhir") || "").trim();
+    const maxUsesRaw = getOption("batas_penggunaan");
+    const maxUses = maxUsesRaw === undefined ? null : Number(maxUsesRaw);
+    const parseDate = (value, endOfDay=false) => {
+      if (!value) return null;
+      if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(value)) return undefined;
+      const date = new Date(value + (endOfDay ? "T23:59:59.999+07:00" : "T00:00:00.000+07:00"));
+      return Number.isFinite(date.getTime()) && date.toISOString().slice(0,10) === value ? date.toISOString() : undefined;
+    };
+    const startsAt = parseDate(startRaw,false);
+    const expiresAt = parseDate(endRaw,true);
+    if (!Number.isFinite(percent) || percent < 1 || percent > 90 || startsAt === undefined || expiresAt === undefined ||
+        (startsAt && expiresAt && new Date(startsAt) >= new Date(expiresAt)) ||
+        (maxUses !== null && (!Number.isSafeInteger(maxUses) || maxUses < 1))) {
+      return json({type:4,data:{content:"Data tidak valid. Diskon 1-90%, tanggal gunakan format YYYY-MM-DD dan tanggal mulai harus sebelum berakhir. Batas penggunaan minimal 1.",flags:64}});
+    }
+    let code = "";
+    let created = false;
+    for (let attempt=0; attempt<5 && !created; attempt++) {
+      const token = crypto.randomUUID().replaceAll("-","").slice(0,8).toUpperCase();
+      code = "DC-" + token;
+      try {
+        await env.DB.prepare("INSERT INTO discount_codes(code,discount_percent,starts_at,expires_at,max_uses,active) VALUES(?,?,?,?,?,1)")
+          .bind(code,percent,startsAt,expiresAt,maxUses).run();
+        created = true;
+      } catch (error) {
+        const existing = await env.DB.prepare("SELECT id FROM discount_codes WHERE code=?").bind(code).first().catch(()=>null);
+        if (!existing) {
+          console.error("Create discount code failed",error);
+          return json({type:4,data:{content:"Gagal membuat kode diskon. Coba lagi atau hubungi owner.",flags:64}});
+        }
+      }
+    }
+    if (!created) return json({type:4,data:{content:"Gagal membuat kode unik. Silakan coba lagi.",flags:64}});
+    const dateLabel = value => value ? new Date(value).toLocaleString("id-ID",{timeZone:"Asia/Jakarta",dateStyle:"medium"}) : "Tidak dibatasi";
+    const limitLabel = maxUses === null ? "Tidak dibatasi" : String(maxUses) + " kali";
+    const content = [
+      "Kode diskon berhasil dibuat.",
+      "**Kode:** \`" + code + "\`",
+      "**Diskon:** " + percent + "%",
+      "**Mulai berlaku:** " + dateLabel(startsAt),
+      "**Berakhir:** " + dateLabel(expiresAt),
+      "**Batas penggunaan:** " + limitLabel,
+      "Kode berlaku untuk semua produk. Pembeli dapat memasukkannya saat membuat tiket."
+    ].join("\\n");
+    return json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
+  }
   if (name === "dashboard") {
     await upsertDashboard(env, await buildDashboardEmbed(env));
     return json({type:4,data:{content:"Dashboard Discord diperbarui.",flags:64}});
