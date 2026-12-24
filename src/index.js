@@ -348,7 +348,7 @@ async function handleDiscord(request, env, ctx) {
       const wantsCode = selected.includes("code");
       const wantsHistoris = selected.includes("historis");
       if (wantsCode) {
-        const result = await env.DB.prepare("SELECT id,code,discount_percent FROM discount_codes WHERE active=1 ORDER BY created_at DESC LIMIT 25").all();
+        const result = await env.DB.prepare("SELECT id,code,discount_percent FROM discount_codes WHERE active=1 AND (starts_at IS NULL OR datetime(starts_at)<=datetime('now')) AND (expires_at IS NULL OR datetime(expires_at)>datetime('now')) AND (max_uses IS NULL OR used_count<max_uses) ORDER BY created_at DESC LIMIT 25").all();
         const codes = result.results || [];
         if (!codes.length) messages.push("Tidak ada kode diskon aktif.");
         else return json({type:7,data:{content:messages.join("\n")+"\n\nPilih kode diskon yang ingin dinonaktifkan.",components:[{type:1,components:[{type:3,custom_id:"dell_code_select"+(wantsHistoris?":h":""),placeholder:"Pilih kode diskon",min_values:1,max_values:1,options:codes.map(item=>({label:item.code,value:String(item.id),description:String(item.discount_percent)+"% diskon"}))}]}]}});
