@@ -17,6 +17,9 @@ function orderPriceFields(order) {
   fields.push({name:"Total bayar",value:rupiah(order.total_idr),inline:true});
   return fields;
 }
+function orderPriceText(order) {
+  return orderPriceFields(order).map(field=>field.name+": "+field.value).join("\\n");
+}
 function componentResponse(content) {
   return { type: 4, data: { content, flags: 64, allowed_mentions: { parse: [] } } };
 }
@@ -375,6 +378,7 @@ async function processDone(env, interaction, orderId) {
   const doneText = template(doneTpl?.content || "Pembelian berhasil diproses. Username Roblox: {roblox_username}. Produk: {product}. Terima kasih, {user}.",{
     user:`<@${order.buyer_id}>`,server:interaction.guild_id||"",product:order.product_name,price:rupiah(order.total_idr),order_id:orderId,roblox_username:order.roblox_username
   });
+  const doneMessage=(doneText+"\\n\\n"+orderPriceText(order)).slice(0,1900);
   let dmSent = false;
   let threadMessageSent = false;
   let ticketDeleted = false;
@@ -387,7 +391,7 @@ async function processDone(env, interaction, orderId) {
     });
     await discordApi(`/channels/${dm.id}/messages`,env.DISCORD_BOT_TOKEN,{
       method:"POST",
-      body:JSON.stringify({content:doneText.slice(0,1900),allowed_mentions:{parse:[]}})
+      body:JSON.stringify({content:doneMessage,allowed_mentions:{parse:[]}})
     });
     dmSent = true;
   } catch (dmError) {
@@ -402,7 +406,7 @@ async function processDone(env, interaction, orderId) {
   try {
     await discordApi(`/channels/${order.ticket_channel_id}/messages`,env.DISCORD_BOT_TOKEN,{
       method:"POST",
-      body:JSON.stringify({content:doneText.slice(0,1900),allowed_mentions:{parse:[]}})
+      body:JSON.stringify({content:doneMessage,allowed_mentions:{parse:[]}})
     });
     threadMessageSent = true;
   } catch (threadError) {
