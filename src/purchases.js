@@ -189,7 +189,7 @@ async function processDone(env, interaction, orderId) {
 export function purchaseModalResponse() {
   return {type:9,data:{custom_id:"purchase_roblox_modal",title:"Data Pembelian",components:[{type:1,components:[{type:4,custom_id:"roblox_username",label:"Username Roblox",style:1,min_length:3,max_length:20,required:true,placeholder:"Masukkan username Roblox"}]}]}};
 }
-export function handlePurchaseInteraction(env, interaction, ctx) {
+export async function handlePurchaseInteraction(env, interaction, ctx) {
   const type = interaction.type;
   const customId = interaction.data?.custom_id || "";
   if (type === 5 && customId === "purchase_roblox_modal") {
