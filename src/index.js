@@ -190,8 +190,19 @@ export default {
       const url = new URL(request.url);
       if (url.pathname === "/discord/interactions" && request.method === "POST") return handleDiscord(request, env);
       if (url.pathname.startsWith("/api/")) return await adminApi(request, env, url);
-      if (url.pathname === "/health") return json({ok:true,service:"Roblox Store Cloud System"});
-      return await env.ASSETS.fetch(request);
+      if (url.pathname === "/health") return json({ok:true,service:"Roblox Store Cloud System",version:"ui-refresh-20261224-1"});
+      if (url.pathname === "/version") return json({ok:true,service:"Roblox Store Cloud System",version:"ui-refresh-20261224-1",branch:"main",ui:"store-control-panel-v2"});
+      const assetResponse = await env.ASSETS.fetch(request);
+      const contentType = assetResponse.headers.get("content-type") || "";
+      if (url.pathname === "/" || url.pathname.endsWith(".html") || contentType.includes("text/html")) {
+        const headers = new Headers(assetResponse.headers);
+        headers.set("Cache-Control","no-store, no-cache, must-revalidate, max-age=0");
+        headers.set("Pragma","no-cache");
+        headers.set("Expires","0");
+        headers.set("X-Store-UI-Version","ui-refresh-20261224-1");
+        return new Response(assetResponse.body,{status:assetResponse.status,statusText:assetResponse.statusText,headers});
+      }
+      return assetResponse;
     } catch (error) {
       console.error("Worker request failed:", error);
       return json({error:"Worker internal error", code:"WORKER_EXCEPTION"},500);
