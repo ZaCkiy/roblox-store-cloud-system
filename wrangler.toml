@@ -10,7 +10,7 @@ not_found_handling = "single-page-application"
 [[d1_databases]]
 binding = "DB"
 database_name = "roblox-store-db"
-database_id = "REPLACE_WITH_D1_DATABASE_ID"
+database_id = "294ec8a5-2f25-4d38-bbf2-580a29dbff42"
 migrations_dir = "migrations"
 
 [vars]
