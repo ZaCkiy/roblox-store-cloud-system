@@ -67,6 +67,44 @@ async function processModal(env, interaction) {
   await discordApi("/channels/"+thread.id+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:(welcomeText+"\n\nSebelum memilih produk, masukkan kode diskon jika punya. Langkah ini opsional.").slice(0,1900),components:[{type:1,components:[{type:2,style:1,label:"Masukkan Kode Diskon",custom_id:"purchase_code_entry"},{type:2,style:2,label:"Lewati",custom_id:"purchase_code_skip"}]}]})});
   await followup(env,interaction,{content:"Tiket privat berhasil dibuat: <#"+thread.id+">. Masukkan kode diskon atau tekan Lewati di tiket."});
 }
+async function processSelect(env, interaction) {
+  const user=interaction.member?.user||interaction.user||{};
+  const channelId=interaction.channel_id;
+  const session=await env.DB.prepare("SELECT * FROM purchase_sessions WHERE ticket_channel_id=? AND buyer_id=?").bind(channelId,user.id).first();
+  if(!session) return followup(env,interaction,{content:"Sesi tiket tidak ditemukan atau tiket ini bukan milikmu."});
+  const productId=Number(interaction.data?.values?.[0]);
+  if(!Number.isSafeInteger(productId)) return followup(env,interaction,{content:"Pilihan produk tidak valid."});
+  const product=await env.DB.prepare("SELECT id,name,price_idr,stock,active,discount_percent FROM products WHERE id=?").bind(productId).first();
+  if(!product||!product.active||product.stock<1) return followup(env,interaction,{content:"Produk tidak tersedia atau stok habis. Silakan pilih produk lain."});
+  let coupon={ok:true,code:"",percent:0};
+  if(session.discount_code) {
+    coupon=await validDiscountCode(env,session.discount_code);
+    if(!coupon.ok) return followup(env,interaction,{content:coupon.error+" Masukkan kode lain atau lanjut tanpa kode."});
+    const restricted=await env.DB.prepare("SELECT 1 FROM discount_code_products WHERE code_id=? LIMIT 1").bind(coupon.id).first();
+    const allowed=await env.DB.prepare("SELECT 1 FROM discount_code_products WHERE code_id=? AND product_id=?").bind(coupon.id,productId).first();
+    if(restricted&&!allowed) return followup(env,interaction,{content:"Kode diskon ini tidak berlaku untuk produk yang dipilih. Pilih produk lain."});
+  }
+  const base=Number(product.price_idr);
+  const afterProduct=Math.round(base*(1-Number(product.discount_percent||0)/100));
+  const total=Math.max(0,Math.round(afterProduct*(1-coupon.percent/100)));
+  const productDiscount=base-afterProduct, codeDiscount=afterProduct-total;
+  const orderId=crypto.randomUUID().replaceAll("-","").slice(0,16).toUpperCase();
+  const args=[orderId,session.buyer_id,session.buyer_name,session.roblox_username,product.id,product.name,base,total,channelId,Number(product.discount_percent||0),coupon.code,coupon.percent,productDiscount,codeDiscount];
+  const sql="INSERT INTO purchase_orders(id,buyer_id,buyer_name,roblox_username,product_id,product_name,quantity,unit_price_idr,total_idr,status,ticket_channel_id,product_discount_percent,discount_code,code_discount_percent,product_discount_idr,code_discount_idr) VALUES(?,?,?,?,?,?,1,?,?,'pending_payment',?,?,?,?,?,?)";
+  if(coupon.id) {
+    const result=await env.DB.batch([
+      env.DB.prepare("UPDATE discount_codes SET used_count=used_count+1 WHERE id=? AND active=1 AND (max_uses IS NULL OR used_count<max_uses) AND (starts_at IS NULL OR starts_at<=CURRENT_TIMESTAMP) AND (expires_at IS NULL OR expires_at>CURRENT_TIMESTAMP)").bind(coupon.id),
+      env.DB.prepare("INSERT INTO purchase_orders(id,buyer_id,buyer_name,roblox_username,product_id,product_name,quantity,unit_price_idr,total_idr,status,ticket_channel_id,product_discount_percent,discount_code,code_discount_percent,product_discount_idr,code_discount_idr) SELECT ?,?,?,?,?,?,?,?,?,'pending_payment',?,?,?,?,?,? WHERE changes()=1").bind(...args)
+    ]);
+    if(Number(result[0]?.meta?.changes||0)!==1||Number(result[1]?.meta?.changes||0)!==1) return followup(env,interaction,{content:"Kode diskon mencapai batas penggunaan atau masa berlakunya habis. Masukkan kode lain atau lanjut tanpa kode."});
+  } else await env.DB.prepare(sql).bind(...args).run();
+  const instructions=await setting(env,"payment_instructions","Silakan lakukan pembayaran sesuai instruksi admin toko.");
+  const tpl=await env.DB.prepare("SELECT content FROM text_templates WHERE template_key='payment_prompt'").first();
+  const breakdown="Harga awal: "+rupiah(base)+"\nDiskon produk: -"+rupiah(productDiscount)+" ("+Number(product.discount_percent||0)+"%)"+(coupon.percent?"\nKode "+coupon.code+": -"+rupiah(codeDiscount)+" ("+coupon.percent+"%)":"")+"\n**Total bayar: "+rupiah(total)+"**";
+  const text=template(tpl?.content||"Hai {user}, silakan bayar {price} untuk {product}. Upload bukti pembayaran di thread ini lalu tekan tombol Kirim Bukti.",{user:"<@"+session.buyer_id+">",server:interaction.guild_id||"",product:product.name,price:rupiah(total),order_id:orderId,roblox_username:session.roblox_username});
+  await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:("Pesanan #"+orderId+" dibuat.\n"+text+"\n\n"+breakdown+"\n\nInstruksi pembayaran:\n"+instructions).slice(0,1900),components:[{type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"purchase_proof:"+orderId}]}]})});
+  await followup(env,interaction,{content:"Produk "+product.name+" dipilih. Total pembayaran "+rupiah(total)+". Silakan ikuti instruksi pembayaran di tiket."});
+}
 function proofUploadModal(orderId) {
   return {
     type: 9,
@@ -321,6 +359,32 @@ export async function handlePurchaseInteraction(env, interaction, ctx) {
   if (type === 5 && customId === "purchase_roblox_modal") {
     ctx.waitUntil(processModal(env,interaction).catch(async e=>{console.error("Purchase modal failed",e);await followup(env,interaction,{content:"Gagal membuat tiket. Pastikan konfigurasi channel dan izin bot sudah benar."}).catch(()=>{});}));
     return Response.json({type:5,data:{flags:64}});
+  }
+  if(type===3&&customId==="purchase_code_entry") {
+    const user=interaction.member?.user||interaction.user||{};
+    const session=await env.DB.prepare("SELECT 1 FROM purchase_sessions WHERE ticket_channel_id=? AND buyer_id=?").bind(interaction.channel_id,user.id).first();
+    if(!session)return Response.json(componentResponse("Sesi tiket tidak ditemukan."));
+    return Response.json({type:9,data:{custom_id:"purchase_code_modal",title:"Kode Diskon",components:[{type:1,components:[{type:4,custom_id:"discount_code",label:"Kode diskon",style:1,min_length:3,max_length:32,required:true,placeholder:"Contoh: XDGAMES"}]}]}});
+  }
+  if(type===3&&customId==="purchase_code_skip") {
+    const user=interaction.member?.user||interaction.user||{};
+    const session=await env.DB.prepare("SELECT * FROM purchase_sessions WHERE ticket_channel_id=? AND buyer_id=?").bind(interaction.channel_id,user.id).first();
+    if(!session)return Response.json(componentResponse("Sesi tiket tidak ditemukan."));
+    ctx.waitUntil(showProductPicker(env,interaction.channel_id,session).catch(e=>console.error("Product picker failed",e)));
+    return Response.json(componentResponse("Kode diskon dilewati."));
+  }
+  if(type===5&&customId==="purchase_code_modal") {
+    const user=interaction.member?.user||interaction.user||{};
+    const session=await env.DB.prepare("SELECT * FROM purchase_sessions WHERE ticket_channel_id=? AND buyer_id=?").bind(interaction.channel_id,user.id).first();
+    if(!session)return Response.json(componentResponse("Sesi tiket tidak ditemukan."));
+    const raw=(interaction.data?.components||[]).flatMap(row=>row.components||[]).find(x=>x.custom_id==="discount_code")?.value||"";
+    const coupon=await validDiscountCode(env,raw);
+    if(!coupon.ok)return Response.json(componentResponse(coupon.error+" Coba lagi atau tekan Lewati."));
+    if(coupon.id) await env.DB.prepare("UPDATE purchase_sessions SET discount_code=?,discount_percent=? WHERE ticket_channel_id=? AND buyer_id=?").bind(coupon.code,coupon.percent,interaction.channel_id,user.id).run();
+    const updated={...session,discount_code:coupon.code,discount_percent:coupon.percent};
+    const notice=coupon.id?"Kode "+coupon.code+" berhasil diterapkan. Diskon "+coupon.percent+"% dihitung setelah diskon produk.\n\n":"Tidak ada kode diskon. Lanjut memilih produk.\n\n";
+    ctx.waitUntil(showProductPicker(env,interaction.channel_id,updated,notice).catch(e=>console.error("Product picker failed",e)));
+    return Response.json(componentResponse(coupon.id?"Kode "+coupon.code+" aktif.":"Tidak ada kode diskon."));
   }
   if (type === 3 && customId === "purchase_product_select") {
     ctx.waitUntil(processSelect(env,interaction).catch(async e=>{console.error("Purchase selection failed",e);await followup(env,interaction,{content:"Gagal memproses pilihan produk. Coba ulangi atau hubungi admin."}).catch(()=>{});}));
