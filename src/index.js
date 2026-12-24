@@ -233,7 +233,7 @@ async function adminApi(request, env, url) {
       env.DB.prepare("DELETE FROM transactions WHERE buyer_id=?").bind(buyerId)
     ]);
     await upsertDashboard(env, await buildDashboardEmbed(env));
-    return json({ok:true,deleted:Number(result.meta?.changes||0),buyer_id:buyerId});
+    return json({ok:true,deleted:Number(result[1]?.meta?.changes||0),buyer_id:buyerId});
   }
   if (url.pathname === "/api/transactions" && request.method === "POST") {
     const b = await request.json();
@@ -404,7 +404,7 @@ async function handleDiscord(request, env, ctx) {
         env.DB.prepare("DELETE FROM transactions WHERE buyer_id=?").bind(targetId)
       ]);
       await upsertDashboard(env, await buildDashboardEmbed(env));
-      return json({type:4,data:{content:"Historis transaksi <@"+targetId+"> berhasil dihapus. "+Number(result.meta?.changes||0)+" catatan dihapus.",flags:64,allowed_mentions:{parse:[]}}});
+      return json({type:4,data:{content:"Historis transaksi <@"+targetId+"> berhasil dihapus. "+Number(result[1]?.meta?.changes||0)+" catatan dihapus.",flags:64,allowed_mentions:{parse:[]}}});
     }
     if (action.name === "tiket") return json({type:4,data:{content:"null",flags:64}});
     return json({type:4,data:{content:"Subcommand /dell tidak dikenal.",flags:64}});
