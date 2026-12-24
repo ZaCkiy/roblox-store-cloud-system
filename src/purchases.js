@@ -122,7 +122,7 @@ async function processSelect(env, interaction) {
   await env.DB.prepare("DELETE FROM purchase_sessions WHERE ticket_channel_id=? AND buyer_id=?").bind(channelId,session.buyer_id).run();
   const instructions=await setting(env,"payment_instructions","Silakan lakukan pembayaran sesuai instruksi admin toko.");
   const tpl=await env.DB.prepare("SELECT content FROM text_templates WHERE template_key='payment_prompt'").first();
-  const breakdown="Harga awal: "+rupiah(base)+(Number(product.discount_percent||0)>0?"\nDiskon produk: -"+rupiah(productDiscount)+" ("+Number(product.discount_percent)+"%)":"")+(coupon.percent>0?"\nDiskon kode "+coupon.code+": -"+rupiah(codeDiscount)+" ("+coupon.percent+"%)":"")+"\n**Total bayar: "+rupiah(total)+"**";
+  const breakdown="Harga awal: "+rupiah(base)+(Number(product.discount_percent||0)>0?"\nDiskon produk: -"+rupiah(productDiscount)+" ("+Number(product.discount_percent)+"%)":"")+(coupon.percent>0&&codeDiscount>0?"\nDiskon kode "+coupon.code+": -"+rupiah(codeDiscount)+" ("+coupon.percent+"%)":"")+"\n**Total bayar: "+rupiah(total)+"**";
   const text=template(tpl?.content||"Hai {user}, silakan bayar {price} untuk {product}. Upload bukti pembayaran di thread ini lalu tekan tombol Kirim Bukti.",{user:"<@"+session.buyer_id+">",server:interaction.guild_id||"",product:product.name,price:rupiah(total),order_id:orderId,roblox_username:session.roblox_username});
   const paymentPayload={content:("Pesanan #"+orderId+" dibuat.\n"+text+"\n\n"+breakdown+"\n\nInstruksi pembayaran:\n"+instructions).slice(0,1900),components:[{type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"purchase_proof:"+orderId}]}]};
   const qrisImage=await setting(env,"payment_qris_image","");
