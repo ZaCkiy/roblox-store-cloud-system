@@ -152,9 +152,19 @@ async function adminApi(request, env, url) {
     return json({ok:true});
   }
   if (url.pathname === "/api/commands/sync" && request.method === "POST") {
-    const commands = await buildSlashCommands();
-    const result = await registerCommands(env, commands);
-    return json({ok:true, count:result.length});
+    try {
+      const commands = await buildSlashCommands();
+      const result = await registerCommands(env, commands);
+      return json({ok:true, count:result.length, message:"Command Discord sudah sinkron."});
+    } catch (error) {
+      console.error("Discord command sync failed", error);
+      const limited = Number(error?.status) === 429;
+      const retryAfter = Math.max(1, Math.ceil(Number(error?.retryAfter || 0)));
+      return json({
+        error: limited ? "Discord sedang membatasi sinkronisasi command. Tunggu sebentar lalu coba sekali lagi." : "Sinkronisasi command Discord gagal.",
+        retry_after: limited ? retryAfter : undefined
+      }, limited ? 429 : 502, limited ? {"Retry-After":String(retryAfter)} : {});
+    }
   }
   if (url.pathname === "/api/dashboard/refresh" && request.method === "POST") {
     const result = await upsertDashboard(env, await buildDashboardEmbed(env));
