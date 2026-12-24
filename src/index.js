@@ -417,48 +417,6 @@ async function handleDiscord(request, env, ctx) {
     dynamicOptions.push({label:"Kode diskon",value:"code",description:"Pilih dan nonaktifkan kode diskon aktif"});
     const uniqueOptions = dynamicOptions.slice(0,25);
     return json({type:4,data:{content:"Pilih satu atau beberapa command yang ingin diproses. Command tanpa aturan khusus akan bernilai null dan dilewati.",flags:64,components:[{type:1,components:[{type:3,custom_id:"dell_action_select",placeholder:"Pilih command",min_values:1,max_values:uniqueOptions.length,options:uniqueOptions}]}]}});
-    /* legacy */
-    const action = options[0];
-    if (!action) return json({type:4,data:{content:"Pilih subcommand /dell yang ingin dijalankan.",flags:64}});
-    if (action.name === "code") {
-      const result = await env.DB.prepare("SELECT id,code,discount_percent,max_uses,used_count FROM discount_codes WHERE active=1 ORDER BY created_at DESC LIMIT 25").all();
-      const codes = result.results || [];
-      if (!codes.length) return json({type:4,data:{content:"Tidak ada kode diskon yang aktif.",flags:64}});
-      const lines = codes.map((item,index)=>String(index+1)+". **"+item.code+"** · "+item.discount_percent+"% · "+(item.used_count||0)+"/"+(item.max_uses===null?"∞":item.max_uses)+" penggunaan");
-      const selectOptions = codes.map(item=>({label:item.code,value:String(item.id),description:String(item.discount_percent)+"% diskon"}));
-      return json({type:4,data:{content:"**Kode diskon aktif**\n"+lines.join("\n")+"\n\nPilih kode yang ingin dinonaktifkan.",flags:64,components:[{type:1,components:[{type:3,custom_id:"dell_code_select",placeholder:"Pilih kode diskon",min_values:1,max_values:1,options:selectOptions}]}]}});
-    }
-    if (action.name === "dashboard") {
-      await env.DB.batch([
-        env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('dashboard_reset_at',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP"),
-        env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('operational_status','OPEN',CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value='OPEN',updated_at=CURRENT_TIMESTAMP")
-      ]);
-      await upsertDashboard(env, await buildDashboardEmbed(env));
-      return json({type:4,data:{content:"Statistik dashboard berhasil direset ke nol. Status toko dikembalikan ke OPEN. Riwayat transaksi asli tetap tersimpan.",flags:64}});
-    }
-    if (action.name === "log") {
-      const count = await env.DB.prepare("SELECT COUNT(*) AS n FROM transactions").first();
-      await env.DB.batch([
-        env.DB.prepare("UPDATE purchase_orders SET transaction_id=NULL WHERE transaction_id IN (SELECT id FROM transactions)"),
-        env.DB.prepare("DELETE FROM transactions")
-      ]);
-      await upsertDashboard(env, await buildDashboardEmbed(env));
-      return json({type:4,data:{content:"Seluruh log transaksi berhasil direset. "+Number(count?.n||0)+" catatan dihapus.",flags:64}});
-    }
-    if (action.name === "historis") {
-      const playerAction = action.options?.[0];
-      const targetId = String(playerAction?.options?.find(option=>option.name==="targetplayer")?.value || "");
-      if (playerAction?.name !== "player" || !/^\\d{15,22}$/.test(targetId)) return json({type:4,data:{content:"Pilih targetplayer yang valid.",flags:64}});
-      const result = await env.DB.batch([
-        env.DB.prepare("UPDATE purchase_orders SET transaction_id=NULL WHERE transaction_id IN (SELECT id FROM transactions WHERE buyer_id=?)").bind(targetId),
-        env.DB.prepare("DELETE FROM transactions WHERE buyer_id=?").bind(targetId)
-      ]);
-      await upsertDashboard(env, await buildDashboardEmbed(env));
-      return json({type:4,data:{content:"Historis transaksi <@"+targetId+"> berhasil dihapus. "+Number(result[1]?.meta?.changes||0)+" catatan dihapus.",flags:64,allowed_mentions:{parse:[]}}});
-    }
-    if (action.name === "tiket") return json({type:4,data:{content:"null",flags:64}});
-    return json({type:4,data:{content:"Subcommand /dell tidak dikenal.",flags:64}});
-    */
   }
   if (name === "dashboard") {
     await upsertDashboard(env, await buildDashboardEmbed(env));
