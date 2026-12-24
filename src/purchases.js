@@ -98,7 +98,7 @@ async function processSelect(env, interaction) {
   const sql="INSERT INTO purchase_orders(id,buyer_id,buyer_name,roblox_username,product_id,product_name,quantity,unit_price_idr,total_idr,status,ticket_channel_id,product_discount_percent,discount_code,code_discount_percent,product_discount_idr,code_discount_idr) VALUES(?,?,?,?,?,?,1,?,?,'pending_payment',?,?,?,?,?,?)";
   if(coupon.id) {
     const result=await env.DB.batch([
-      env.DB.prepare("UPDATE discount_codes SET used_count=used_count+1 WHERE id=? AND active=1 AND (max_uses IS NULL OR used_count<max_uses) AND (starts_at IS NULL OR starts_at<=CURRENT_TIMESTAMP) AND (expires_at IS NULL OR expires_at>CURRENT_TIMESTAMP)").bind(coupon.id),
+      env.DB.prepare("UPDATE discount_codes SET used_count=used_count+1 WHERE id=? AND active=1 AND (max_uses IS NULL OR used_count<max_uses) AND (starts_at IS NULL OR datetime(starts_at)<=datetime('now')) AND (expires_at IS NULL OR datetime(expires_at)>datetime('now'))").bind(coupon.id),
       env.DB.prepare("INSERT INTO purchase_orders(id,buyer_id,buyer_name,roblox_username,product_id,product_name,quantity,unit_price_idr,total_idr,status,ticket_channel_id,product_discount_percent,discount_code,code_discount_percent,product_discount_idr,code_discount_idr) SELECT ?,?,?,?,?,?,?,?,?,'pending_payment',?,?,?,?,?,? WHERE changes()=1").bind(...args)
     ]);
     if(Number(result[0]?.meta?.changes||0)!==1||Number(result[1]?.meta?.changes||0)!==1) return followup(env,interaction,{content:"Kode diskon mencapai batas penggunaan atau masa berlakunya habis. Masukkan kode lain atau lanjut tanpa kode."});
