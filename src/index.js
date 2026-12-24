@@ -190,6 +190,19 @@ async function adminApi(request, env, url) {
   if (url.pathname === "/api/templates" && request.method === "POST") {
     const b=await request.json();
     if (!["ticket_welcome","payment_prompt","order_received","order_done"].includes(b.template_key) || typeof b.content!=="string" || b.content.length>2000) return json({error:"Template tidak valid."},400);
+    if (b.image_assets && typeof b.image_assets==="object") {
+      const allowedAssets=["payment_criss_image","payment_bank_image","payment_store_image"];
+      const writes=[];
+      for(const [key,value] of Object.entries(b.image_assets)){
+        if(!allowedAssets.includes(key)||typeof value!=="string"||(value!==""&&(value.length>700000||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(value))))return json({error:"Gambar pembayaran tidak valid atau melebihi 500 KB."},400);
+        writes.push(env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(key,value));
+      }
+      if(writes.length)await env.DB.batch(writes);
+    }
+    if(b.bank_text!==undefined){
+      if(typeof b.bank_text!=="string"||b.bank_text.length>1500)return json({error:"Teks rekening maksimal 1500 karakter."},400);
+      await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('payment_bank_text',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(b.bank_text).run();
+    }
     if (b.image_data !== undefined) {
       if (b.template_key !== "payment_prompt") return json({error:"Gambar hanya tersedia untuk teks pembayaran."},400);
       if (b.image_data !== "" && (typeof b.image_data !== "string" || b.image_data.length>700000 || !/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(b.image_data))) return json({error:"Gambar QRIS tidak valid atau melebihi 500 KB."},400);
