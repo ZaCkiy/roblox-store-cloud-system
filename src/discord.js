@@ -23,7 +23,14 @@ export async function registerCommands(env, commands) {
   if (!env.DISCORD_APPLICATION_ID || !env.DISCORD_BOT_TOKEN || !env.DISCORD_GUILD_ID) {
     throw new Error("DISCORD_APPLICATION_ID, DISCORD_BOT_TOKEN, dan DISCORD_GUILD_ID wajib diisi.");
   }
-  // Replace only this guild's command set. Never clear global commands used by other servers.
+  // Remove only this application's known store commands from global scope. Preserve unrelated global commands.
+  const globalCommands = await discordApi(`/applications/${env.DISCORD_APPLICATION_ID}/commands`, env.DISCORD_BOT_TOKEN);
+  const managedNames = new Set(["sales","dashboard","tiket","historis","log","trx","topbuyer","stock"]);
+  const retainedGlobal = (globalCommands || []).filter(command => !managedNames.has(command.name));
+  if (retainedGlobal.length !== (globalCommands || []).length) {
+    await discordApi(`/applications/${env.DISCORD_APPLICATION_ID}/commands`, env.DISCORD_BOT_TOKEN, { method: "PUT", body: JSON.stringify(retainedGlobal) });
+  }
+  // Replace the complete guild command set and verify the response.
   const registered = await discordApi(`/applications/${env.DISCORD_APPLICATION_ID}/guilds/${env.DISCORD_GUILD_ID}/commands`, env.DISCORD_BOT_TOKEN, { method: "PUT", body: JSON.stringify(commands) });
   const expected = new Set(commands.map(command => command.name));
   const actual = new Set((registered || []).map(command => command.name));
