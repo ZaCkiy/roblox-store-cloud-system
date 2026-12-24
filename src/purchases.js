@@ -38,7 +38,7 @@ async function showProductPicker(env, channelId, session, notice="") {
       await env.DB.prepare("UPDATE purchase_sessions SET discount_code='',discount_percent=0 WHERE ticket_channel_id=? AND buyer_id=?")
         .bind(channelId, session.buyer_id).run();
       session = { ...session, discount_code:"", discount_percent:0 };
-      notice = (notice ? notice + "\\n\\n" : "") + currentCoupon.error + " Promo dihapus dari sesi. Harga kembali normal.";
+      notice = (notice ? notice + "\n\n" : "") + currentCoupon.error + " Promo dihapus dari sesi. Harga kembali normal.";
     } else {
       session = { ...session, discount_code:currentCoupon.code, discount_percent:currentCoupon.percent };
     }
