@@ -128,8 +128,8 @@ async function adminApi(request, env, url) {
           .bind(productName,String(b.category||"Robux").slice(0,40),price,stock,b.active===false?0:1,discountPercent,Number(b.id)).run();
       }
     } else {
-      await env.DB.prepare("INSERT INTO products(name,category,price_idr,stock,active,icon_data,discount_percent) VALUES(?,?,?,?,1,?,?) ON CONFLICT(name) DO UPDATE SET category=excluded.category,price_idr=excluded.price_idr,stock=excluded.stock,active=1,icon_data=excluded.icon_data,discount_percent=excluded.discount_percent")
-        .bind(productName,String(b.category||"Robux").slice(0,40),price,stock,icon,discountPercent).run();
+      await env.DB.prepare("INSERT INTO products(name,category,price_idr,stock,active,icon_data,discount_percent) VALUES(?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET category=excluded.category,price_idr=excluded.price_idr,stock=excluded.stock,active=excluded.active,icon_data=excluded.icon_data,discount_percent=excluded.discount_percent")
+        .bind(productName,String(b.category||"Robux").slice(0,40),price,stock,b.active===false?0:1,icon,discountPercent).run();
     }
     return json({ok:true});
   }
@@ -160,7 +160,11 @@ async function adminApi(request, env, url) {
   if (url.pathname === "/api/discount-codes" && request.method === "DELETE") {
     const id=Number(url.searchParams.get("id"));
     if(!Number.isSafeInteger(id)||id<1)return json({error:"ID kode tidak valid."},400);
-    await env.DB.prepare("UPDATE discount_codes SET active=0 WHERE id=?").bind(id).run();
+    const code = await env.DB.prepare("SELECT code FROM discount_codes WHERE id=?").bind(id).first();
+    await env.DB.batch([
+      env.DB.prepare("UPDATE discount_codes SET active=0 WHERE id=?").bind(id),
+      env.DB.prepare("UPDATE purchase_sessions SET discount_code='',discount_percent=0 WHERE discount_code=? COLLATE NOCASE").bind(code?.code || "__NO_MATCH__")
+    ]);
     return json({ok:true});
   }
   if (url.pathname === "/api/admins" && request.method === "POST") {
@@ -314,7 +318,10 @@ async function handleDiscord(request, env, ctx) {
       const selectedId = interaction.data?.values?.[0];
       const selected = await env.DB.prepare("SELECT code FROM discount_codes WHERE id=? AND active=1").bind(selectedId).first().catch(()=>null);
       if (!selected) return json({type:4,data:{content:"Kode tidak ditemukan atau sudah tidak aktif.",flags:64}});
-      await env.DB.prepare("UPDATE discount_codes SET active=0 WHERE id=? AND active=1").bind(selectedId).run();
+      await env.DB.batch([
+        env.DB.prepare("UPDATE discount_codes SET active=0 WHERE id=? AND active=1").bind(selectedId),
+        env.DB.prepare("UPDATE purchase_sessions SET discount_code='',discount_percent=0 WHERE discount_code=? COLLATE NOCASE").bind(selected.code)
+      ]);
       const prior = "Kode **"+selected.code+"** berhasil dinonaktifkan.";
       return customId.split(":")[1] === "h" ? playerPicker(prior) : json({type:7,data:{content:prior,components:[]}});
     }
