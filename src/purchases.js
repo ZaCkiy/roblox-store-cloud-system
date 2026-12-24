@@ -103,6 +103,7 @@ async function processSelect(env, interaction) {
     ]);
     if(Number(result[0]?.meta?.changes||0)!==1||Number(result[1]?.meta?.changes||0)!==1) return followup(env,interaction,{content:"Kode diskon mencapai batas penggunaan atau masa berlakunya habis. Masukkan kode lain atau lanjut tanpa kode."});
   } else await env.DB.prepare(sql).bind(...args).run();
+  await env.DB.prepare("DELETE FROM purchase_sessions WHERE ticket_channel_id=? AND buyer_id=?").bind(channelId,session.buyer_id).run();
   const instructions=await setting(env,"payment_instructions","Silakan lakukan pembayaran sesuai instruksi admin toko.");
   const tpl=await env.DB.prepare("SELECT content FROM text_templates WHERE template_key='payment_prompt'").first();
   const breakdown="Harga awal: "+rupiah(base)+"\nDiskon produk: -"+rupiah(productDiscount)+" ("+Number(product.discount_percent||0)+"%)"+(coupon.percent?"\nKode "+coupon.code+": -"+rupiah(codeDiscount)+" ("+coupon.percent+"%)":"")+"\n**Total bayar: "+rupiah(total)+"**";
