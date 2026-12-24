@@ -248,7 +248,7 @@ async function handleDiscord(request, env, ctx) {
 }
 
 export default {
-  async fetch(request, env) {
+  async fetch(request, env, ctx) {
     try {
       const url = new URL(request.url);
       if (url.pathname === "/discord/interactions" && request.method === "POST") return handleDiscord(request, env, ctx);
