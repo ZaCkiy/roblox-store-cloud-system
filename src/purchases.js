@@ -85,11 +85,20 @@ async function processProof(env, interaction, orderId) {
   };
   // A private purchase thread is already bound to this buyer's order. Do not rely
   // on author matching here: Discord may return partial member data for thread messages.
-  const proofMessages = (Array.isArray(messages) ? messages : []).filter(m =>
-    Array.isArray(m.attachments) && m.attachments.some(isImageAttachment)
-  );
+  const imageFromMessage = m => {
+    const direct = (m.attachments || []).find(isImageAttachment);
+    if (direct) return direct;
+    // Discord may expose pasted image links as embed image/thumbnail instead of attachments.
+    const embedded = (m.embeds || []).flatMap(e => [e.image?.url, e.thumbnail?.url]).filter(Boolean)
+      .find(url => /\.(png|jpe?g|webp|gif|bmp|heic|heif)(?:[?#]|$)/i.test(url));
+    if (embedded) return { url: embedded, filename: "embedded-image", content_type: "image/*" };
+    const linked = String(m.content || "").match(/https?:\/\/[^\s<>]+\.(?:png|jpe?g|webp|gif|bmp|heic|heif)(?:\?[^\s<>]*)?/i)?.[0];
+    if (linked) return { url: linked, filename: "linked-image", content_type: "image/*" };
+    return null;
+  };
+  const proofMessages = (Array.isArray(messages) ? messages : []).filter(m => imageFromMessage(m));
   const proofMessage = proofMessages.find(m => String(m.author?.id || "") === String(order.buyer_id)) || proofMessages[0];
-  const attachment = proofMessage?.attachments?.find(isImageAttachment);
+  const attachment = proofMessage ? imageFromMessage(proofMessage) : null;
   if (!attachment) {
     console.warn("Payment proof attachment not found", {
       orderId,
@@ -99,6 +108,9 @@ async function processProof(env, interaction, orderId) {
       messagesWithAttachments: (Array.isArray(messages) ? messages : []).filter(m => (m.attachments || []).length).map(m => ({
         authorId: String(m.author?.id || ""),
         attachmentCount: m.attachments.length,
+        embedCount: (m.embeds || []).length,
+        contentLength: String(m.content || "").length,
+        embeds: (m.embeds || []).map(e => ({ hasImage: Boolean(e.image?.url), hasThumbnail: Boolean(e.thumbnail?.url), type: String(e.type || "") })),
         attachments: m.attachments.map(a => ({
           filename: String(a.filename || "").slice(0,120),
           contentType: String(a.content_type || "").slice(0,80)
