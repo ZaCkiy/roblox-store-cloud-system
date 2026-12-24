@@ -70,8 +70,15 @@ async function adminApi(request, env, url) {
   }
   if (url.pathname === "/api/settings" && request.method === "POST") {
     const b = await request.json();
+    const channelKeys = ["dashboard_channel_id","ticket_channel_id","buyer_list_channel_id"];
+    for (const key of channelKeys) if (b[key] !== undefined && String(b[key]).trim() !== "" && !/^\d{15,22}$/.test(String(b[key]).trim())) return json({error:key+" harus berupa Discord Channel ID yang valid."},400);
+    if (b.top_buyer_limit !== undefined && (!Number.isInteger(Number(b.top_buyer_limit)) || Number(b.top_buyer_limit)<1 || Number(b.top_buyer_limit)>25)) return json({error:"Batas Top Buyer harus 1 sampai 25."},400);
+    if (b.dashboard_color !== undefined && !/^(#)?[0-9a-fA-F]{6}$/.test(String(b.dashboard_color))) return json({error:"Warna dashboard harus format hex 6 digit."},400);
+    if (b.operational_status !== undefined && !["OPEN","CLOSED","BREAK"].includes(String(b.operational_status))) return json({error:"Status toko tidak valid."},400);
+    for (const key of ["store_name","dashboard_title"]) if (b[key] !== undefined && String(b[key]).length>100) return json({error:key+" maksimal 100 karakter."},400);
+    if (b.payment_instructions !== undefined && String(b.payment_instructions).length>1500) return json({error:"Instruksi pembayaran maksimal 1500 karakter."},400);
     const allowed = ["store_name","dashboard_channel_id","ticket_channel_id","buyer_list_channel_id","payment_instructions","dashboard_title","dashboard_color","operational_status","top_buyer_limit"];
-    const stmt = allowed.filter(k=>b[k] !== undefined).map(k=>env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(k,String(b[k])));
+    const stmt = allowed.filter(k=>b[k] !== undefined).map(k=>env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(k,String(b[k]).trim()));
     if (stmt.length) await env.DB.batch(stmt);
     return json({ ok:true });
   }
@@ -121,7 +128,9 @@ async function adminApi(request, env, url) {
   if (url.pathname === "/api/permissions" && request.method === "POST") {
     const b=await request.json();
     if (!["sales","dashboard","tiket","historis","log"].includes(b.command_name) || !["everyone","admin","specific"].includes(b.access_type)) return json({error:"Permission tidak valid."},400);
-    const ids=Array.isArray(b.user_ids)?b.user_ids.filter(x=>/^\d{15,22}$/.test(String(x))):[];
+    if (b.access_type === "specific" && (!Array.isArray(b.user_ids) || !b.user_ids.length || b.user_ids.some(x=>! /^\d{15,22}$/.test(String(x))))) return json({error:"Mode ID khusus membutuhkan Discord User ID valid."},400);
+    if (Array.isArray(b.user_ids) && b.user_ids.length>50) return json({error:"Maksimal 50 Discord User ID."},400);
+    const ids=Array.isArray(b.user_ids)?[...new Set(b.user_ids.map(String))]:[];
     await env.DB.prepare("INSERT INTO command_permissions(command_name,access_type,user_ids) VALUES(?,?,?) ON CONFLICT(command_name) DO UPDATE SET access_type=excluded.access_type,user_ids=excluded.user_ids,updated_at=CURRENT_TIMESTAMP").bind(b.command_name,b.access_type,JSON.stringify(ids)).run();
     return json({ok:true});
   }
