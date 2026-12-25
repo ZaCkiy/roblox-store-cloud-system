@@ -1,0 +1,35 @@
+name: Validate Pull Requests
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches:
+      - "feat/**"
+      - "fix/**"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: validate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: Install dependencies
+        run: npm install
+      - name: Validate JavaScript syntax
+        run: |
+          for file in src/*.js scripts/*.js; do
+            node --check "$file"
+          done
+      - name: Validate Admin HTML inline scripts
+        run: node scripts/check-html.js
