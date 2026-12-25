@@ -30,5 +30,7 @@ jobs:
           for file in src/*.js scripts/*.js; do
             node --check "$file"
           done
+      - name: Validate public UI JavaScript
+        run: node --check public/ui.js
       - name: Validate Admin HTML inline scripts
         run: node scripts/check-html.js
