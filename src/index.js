@@ -92,7 +92,7 @@ async function adminApi(request, env, url) {
     if(!content || content.length>2000) return json({error:"Pesan wajib diisi dan maksimal 2.000 karakter."},400);
     if(!env.DISCORD_BOT_TOKEN) return json({error:"DISCORD_BOT_TOKEN belum dikonfigurasi."},503);
     await env.DB.prepare("CREATE TABLE IF NOT EXISTS bot_chat_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, admin_username TEXT NOT NULL, recipient_id TEXT NOT NULL, recipient_username TEXT NOT NULL DEFAULT '', message_preview TEXT NOT NULL DEFAULT '', message_length INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
-    const recent=await env.DB.prepare("SELECT COUNT(*) AS n FROM bot_chat_logs WHERE admin_username=? AND status='sent' AND datetime(created_at)>=datetime('now','-1 minute')").bind(session.username).first();
+    const recent=await env.DB.prepare("SELECT COUNT(*) AS n FROM bot_chat_logs WHERE admin_username=? AND datetime(created_at)>=datetime('now','-1 minute')").bind(session.username).first();
     if(Number(recent?.n||0)>=5) return json({error:"Batas pengiriman tercapai. Maksimal 5 DM per menit untuk setiap admin."},429,{"Retry-After":"60"});
     let recipient;
     try {
