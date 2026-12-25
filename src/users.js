@@ -1,6 +1,6 @@
 // Account records are intentionally stored as PBKDF2 hashes, never plaintext passwords.
 // To add staff, generate a new salt/hash with: npm run user:hash -- <username> <password> <role>
-export const USERS = [
+const PRODUCTION_USERS = [
   {
     username: "jackiy",
     role: "owner",
@@ -30,10 +30,24 @@ export const USERS = [
   }
 ];
 
-export async function verifyUserPassword(username, password) {
+// Separate disposable staging identity. It cannot authenticate in production.
+const STAGING_USERS = [
+  {
+    username: "staging-owner",
+    role: "owner",
+    active: true,
+    algorithm: "PBKDF2-SHA256",
+    iterations: 100000,
+    salt: "YrVRFlfb/WFtDxC63vMOSQ==",
+    passwordHash: "RlKay+5m+O/IOxAsJkWz4cj1cpf8iFP6AX0JxDXwp98="
+  }
+];
+
+export async function verifyUserPassword(username, password, env = {}) {
   if (typeof username !== "string" || typeof password !== "string") return null;
   const normalized = username.trim().toLowerCase();
-  const user = USERS.find(u => u.active && u.username.toLowerCase() === normalized);
+  const users = env.APP_ENV === "staging" ? STAGING_USERS : PRODUCTION_USERS;
+  const user = users.find(u => u.active && u.username.toLowerCase() === normalized);
   if (!user || user.algorithm !== "PBKDF2-SHA256") return null;
 
   let stage = "import-key";
