@@ -6,7 +6,8 @@ import {
   buildModalRowsForStep,
   validateFieldAnswers,
   calculateServicePrice,
-  saveTicketSnapshotAndFields
+  saveTicketSnapshotAndFields,
+  buildTicketProofSummary
 } from "../src/services-v2.js";
 
 test("seven official categories keep their approved pricing modes", () => {
@@ -173,4 +174,39 @@ test("ticket creation must fail if its immutable snapshot cannot be stored", asy
     saveTicketSnapshotAndFields(env, "TICKET-2", category, {}),
     /snapshot write failed/
   );
+});
+
+test("payment proof summary includes dynamic UGC and Rekber form answers", () => {
+  const ugc = buildTicketProofSummary(
+    { ticket_type: "limited_item", service_name_snapshot: "Jasa UGC", item_name: "Custom Aksesoris", quantity: 1 },
+    [
+      { label_snapshot: "Jenis jasa UGC", value_text: "Custom Aksesoris" },
+      { label_snapshot: "Deskripsi pekerjaan", value_text: "Membuat aksesori low-poly" }
+    ]
+  );
+  assert.equal(ugc.serviceLabel, "Jasa UGC");
+  assert.match(ugc.detail, /Jenis jasa UGC/);
+  assert.match(ugc.detail, /Membuat aksesori low-poly/);
+
+  const rekber = buildTicketProofSummary(
+    { ticket_type: "limited_item", service_name_snapshot: "Fee Rekber MM", item_name: "Fee Rekber MM", quantity: 1 },
+    [
+      { label_snapshot: "Discord ID pihak pertama", value_text: "123456789012345678" },
+      { label_snapshot: "Nominal transaksi (Rp)", value_text: "500000" },
+      { label_snapshot: "Deskripsi transaksi", value_text: "Trade limited item" }
+    ]
+  );
+  assert.equal(rekber.serviceLabel, "Fee Rekber MM");
+  assert.match(rekber.detail, /123456789012345678/);
+  assert.match(rekber.detail, /500000/);
+  assert.match(rekber.detail, /Trade limited item/);
+});
+
+test("payment proof summary retains legacy fallback when no saved fields exist", () => {
+  const legacy = buildTicketProofSummary(
+    { ticket_type: "robux", robux_amount: 1000 },
+    []
+  );
+  assert.equal(legacy.serviceLabel, "Robux Visend");
+  assert.equal(legacy.detail, "1.000 Robux");
 });
