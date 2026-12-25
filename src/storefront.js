@@ -717,7 +717,8 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     let accumulated={};
     if(draftId) {
       const draft=await env.DB.prepare("SELECT answers_json FROM ticket_form_drafts WHERE id=? AND buyer_id=? AND expires_at>?").bind(draftId,userId,Math.floor(Date.now()/1000)).first().catch(()=>null);
-      if(draft?.answers_json) { try { accumulated=JSON.parse(draft.answers_json)||{}; } catch {} }
+      if(!draft) return reply("Draft formulir sudah kedaluwarsa atau tidak ditemukan. Silakan mulai pesanan dari awal.");
+      if(draft.answers_json) { try { accumulated=JSON.parse(draft.answers_json)||{}; } catch {} }
     }
     const {fieldsInStep,hasMore}=buildModalRowsForStep(category.fields,step);
     const stepRaw={};
