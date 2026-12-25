@@ -49,7 +49,7 @@ async function adminApi(request, env, url) {
   }
   const session = await adminAuth(request, env);
   if (!session) return json({ error:"Sesi admin tidak valid." }, 401);
-  const ownerOnly = ["/api/storefront/menu/publish","/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes"];
+  const ownerOnly = ["/api/storefront/menu/publish","/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes","/api/storefront/menu/sync"];
   if (ownerOnly.some(path => url.pathname === path || url.pathname.startsWith(path + "/")) && !["owner","admin"].includes(session.role)) {
     return json({error:"Akses ditolak. Hanya owner/admin yang dapat mengubah konfigurasi ini."},403);
   }
