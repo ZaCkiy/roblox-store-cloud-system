@@ -91,12 +91,13 @@ async function refreshClaimPanel(env) {
   if(!/^[0-9]{15,22}$/.test(channelId)) return;
   const result=await env.DB.prepare("SELECT id,buyer_name,ticket_type,item_name,quantity,robux_amount FROM storefront_tickets WHERE status='awaiting_claim' ORDER BY created_at ASC LIMIT 25").all();
   const tickets=result.results||[];
+  const countRow=await env.DB.prepare("SELECT COUNT(*) AS count FROM storefront_tickets WHERE status='awaiting_claim'").first();
   const ui=await getUiConfig(env);
   const components=[];
   for(let i=0;i<tickets.length;i+=5) components.push({type:1,components:tickets.slice(i,i+5).map(ticket=>({
     type:2,style:3,label:(ui.buttons.claim_button?.label||"Claim Tiket").slice(0,80),custom_id:"storefront_claim:"+ticket.id
   }))});
-  const count=tickets.length;
+  const count=Number(countRow?.count||0);
   const lines=tickets.map((ticket,index)=>(index+1)+". #"+ticket.id+" · "+(ticket.buyer_name||"Buyer")+" · "+(ticket.ticket_type==="robux"?Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux":ticket.item_name+" × "+ticket.quantity));
   const content=renderText(ui.texts.claim_panel_title,{count})+"\n"+renderText(ui.texts.claim_panel_body,{count})+(lines.length?"\n\n"+lines.join("\n"):"\n\nTidak ada tiket yang menunggu Claim.");
   const payload={content:content.slice(0,1900),components,allowed_mentions:{parse:[]}};
