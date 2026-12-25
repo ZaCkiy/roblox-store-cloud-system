@@ -99,7 +99,8 @@ async function refreshClaimPanel(env) {
   }))});
   const count=Number(countRow?.count||0);
   const lines=tickets.map((ticket,index)=>(index+1)+". #"+ticket.id+" · "+(ticket.buyer_name||"Buyer")+" · "+(ticket.ticket_type==="robux"?Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux":ticket.item_name+" × "+ticket.quantity));
-  const content=renderText(ui.texts.claim_panel_title,{count})+"\n"+renderText(ui.texts.claim_panel_body,{count})+(lines.length?"\n\n"+lines.join("\n"):"\n\nTidak ada tiket yang menunggu Claim.");
+  const overflow=count>tickets.length?"\\n\\nMenampilkan "+tickets.length+" dari "+count+" tiket. Tiket berikutnya muncul setelah ada tiket yang di-Claim.":"";
+  const content=renderText(ui.texts.claim_panel_title,{count})+"\\n"+renderText(ui.texts.claim_panel_body,{count})+(lines.length?"\\n\\n"+lines.join("\\n"):"\\n\\nTidak ada tiket yang menunggu Claim.")+overflow;
   const payload={content:content.slice(0,1900),components,allowed_mentions:{parse:[]}};
   const oldId=await setting(env,"claim_panel_message_id","");
   let message;
