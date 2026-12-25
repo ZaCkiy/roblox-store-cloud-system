@@ -207,14 +207,11 @@ function priceQuoteLines(ticket,total,discountPercent,discountAmount) {
   ];
 }
 async function sendBuyerPriceConfirmation(env,ticket,total,discountPercent,discountAmount) {
-  const dm=await sendDiscord(env,"/users/@me/channels",env.DISCORD_BOT_TOKEN,{
-    method:"POST",body:JSON.stringify({recipient_id:ticket.buyer_id})
-  });
   const lines=priceQuoteLines(ticket,total,discountPercent,discountAmount);
-  await sendDiscord(env,"/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{
+  await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
     method:"POST",
     body:JSON.stringify({
-      content:lines.join("\n")+"\n\nPeriksa rincian harga. Tekan konfirmasi jika setuju.",
+      content:"<@"+ticket.buyer_id+">\n"+lines.join("\n")+"\n\nPeriksa rincian harga. Tekan konfirmasi jika setuju.",
       components:[{type:1,components:[{type:2,style:3,label:"Konfirmasi Harga",custom_id:"storefront_confirm:"+ticket.id}]}],
       allowed_mentions:{parse:[]}
     })
@@ -332,27 +329,22 @@ function ratingComponents(ticketId,ui) {
   }))}];
 }
 
-async function sendClosePanel(env,ticket,decision) {
+async function closePanelPayload(env,ticket,decision) {
   const ui=await getUiConfig(env);
-  await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
-    method:"POST",
-    body:JSON.stringify({
-      content:"**"+renderText(ui.texts.close_panel_title,{order_id:ticket.id})+"**\n"+renderText(ui.texts.close_panel_body,{order_id:ticket.id,decision}),
-      components:[{type:1,components:[{type:2,style:4,label:ui.buttons.close_ticket?.label||"Close Tiket",custom_id:"storefront_close:"+ticket.id}]}],
-      allowed_mentions:{parse:[]}
-    })
-  });
+  return {
+    content:"**"+renderText(ui.texts.close_panel_title,{order_id:ticket.id})+"**\n"+renderText(ui.texts.close_panel_body,{order_id:ticket.id,decision}),
+    flags:64,
+    components:[{type:1,components:[{type:2,style:4,label:ui.buttons.close_ticket?.label||"Close Tiket",custom_id:"storefront_close:"+ticket.id}]}],
+    allowed_mentions:{parse:[]}
+  };
 }
 
 async function notifyBuyerForReview(env, ticket) {
   const ui=await getUiConfig(env);
-  const dm=await sendDiscord(env,"/users/@me/channels",env.DISCORD_BOT_TOKEN,{
-    method:"POST",body:JSON.stringify({recipient_id:ticket.buyer_id})
-  });
-  await sendDiscord(env,"/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{
+  await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
     method:"POST",
     body:JSON.stringify({
-      content:"**"+renderText(ui.texts.rating_title,{order_id:ticket.id})+"**\n"+renderText(ui.texts.rating_label,{user:ticket.buyer_name,order_id:ticket.id}),
+      content:"<@"+ticket.buyer_id+">\n**"+renderText(ui.texts.rating_title,{order_id:ticket.id})+"**\n"+renderText(ui.texts.rating_label,{user:ticket.buyer_name,order_id:ticket.id}),
       components:ratingComponents(ticket.id,ui),
       allowed_mentions:{parse:[]}
     })
@@ -506,7 +498,10 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
         await followup(env,interaction,{
           content:"Tiket #"+id+" berhasil di-Claim. Panel penetapan harga ini hanya terlihat oleh kamu sebagai Admin yang melakukan Claim.",
           flags:64,
-          components:[{type:1,components:[{type:2,style:1,label:"Tetapkan Harga "+productLabel,custom_id:"storefront_set_price:"+id}]}],
+          components:[{type:1,components:[
+            {type:2,style:5,label:"Buka Thread Tiket",url:"https://discord.com/channels/"+interaction.guild_id+"/"+ticket.ticket_channel_id},
+            {type:2,style:1,label:"Tetapkan Harga "+productLabel,custom_id:"storefront_set_price:"+id}
+          ]}],
           allowed_mentions:{parse:[]}
         });
       } catch(error) {
@@ -559,7 +554,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
       return reply("Harga tersimpan, tetapi DM pembeli gagal dikirim. Minta pembeli membuka DM dari server, lalu tekan Tetapkan Harga lagi.");
     }
     return Response.json({type:4,data:{
-      content:"**Penetapan harga berhasil disimpan.**\nAdmin penanggung jawab: <@"+userId+">\nTicket ID: #"+id+"\n"+priceQuoteLines(updatedTicket,total,check.percent,discount).join("\n")+"\n\nRincian harga sudah dikirim ke DM pembeli. Panel dan rincian ini hanya terlihat oleh Admin yang melakukan Claim.",
+      content:"**Penetapan harga berhasil disimpan.**\nAdmin penanggung jawab: <@"+userId+">\nTicket ID: #"+id+"\n"+priceQuoteLines(updatedTicket,total,check.percent,discount).join("\n")+"\n\nRincian harga sudah dikirim ke thread tiket. Panel ini hanya terlihat oleh Admin yang melakukan Claim.",
       flags:64,
       allowed_mentions:{parse:[]}
     }});
@@ -584,26 +579,26 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
         ? "Harga belum dapat diproses karena instruksi pembayaran gagal dikirim. Status dikembalikan. Tekan Konfirmasi Harga lagi beberapa saat."
         : "Instruksi pembayaran gagal dikirim dan status tiket perlu diperiksa Admin. Hubungi Admin sebelum melakukan pembayaran.");
     }
-    return reply("Harga berhasil dikonfirmasi. Buka kembali tiket <#"+ticket.ticket_channel_id+"> untuk memilih metode pembayaran dan mengirim bukti pembayaran.");
+    return reply("Harga berhasil dikonfirmasi. Metode pembayaran dan tombol upload bukti sudah tersedia di thread <#"+ticket.ticket_channel_id+">.");
   }
 
   if (type===3 && customId.startsWith("storefront_payment:")) {
     const parts=customId.split(":");
     const methodId=parts[1];
     const id=parts[2];
-    const ticket=await env.DB.prepare("SELECT id FROM storefront_tickets WHERE id=? AND buyer_id=? AND ticket_channel_id=? AND status='pending_payment'").bind(id,userId,interaction.channel_id).first();
+    const ticket=await env.DB.prepare("SELECT id FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='pending_payment'").bind(id,userId).first();
     if (!ticket) return reply("Metode pembayaran hanya dapat dibuka oleh pemilik tiket.");
     const raw=await setting(env,"payment_methods_json","[]");
     let methods=[];
     try { methods=JSON.parse(raw); if (!Array.isArray(methods)) methods=[]; } catch {}
     const method=methods.find(item=>String(item.id)===methodId);
     if (!method) return reply("Metode pembayaran tidak tersedia.");
-    return reply((method.name || "Metode pembayaran")+"\n"+(method.instructions || "Ikuti instruksi pembayaran dari Admin.")+(method.image ? "\n"+String(method.image).slice(0,1800) : ""));
+    return Response.json({type:4,data:{content:(method.name || "Metode pembayaran")+"\n"+(method.instructions || "Ikuti instruksi pembayaran dari Admin.")+(method.image ? "\n"+String(method.image).slice(0,1800) : ""),allowed_mentions:{parse:[]}}});
   }
 
   if (type===3 && customId.startsWith("storefront_proof:")) {
     const id=customId.slice("storefront_proof:".length);
-    const ticket=await env.DB.prepare("SELECT id FROM storefront_tickets WHERE id=? AND buyer_id=? AND ticket_channel_id=? AND status='pending_payment'").bind(id,userId,interaction.channel_id).first();
+    const ticket=await env.DB.prepare("SELECT id FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='pending_payment'").bind(id,userId).first();
     if (!ticket) return reply("Tiket tidak ditemukan atau sudah diproses.");
     return Response.json({
       type:9,
@@ -628,7 +623,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     if (!attachment || !String(attachment.content_type || "").startsWith("image/")) return reply("Bukti harus berupa file gambar.");
     const maxSize=Math.min(8*1024*1024,Number(interaction.attachment_size_limit || 8*1024*1024));
     if (!Number.isFinite(Number(attachment.size)) || Number(attachment.size)<1 || Number(attachment.size)>maxSize) return reply("Ukuran gambar terlalu besar. Batas upload sistem 8 MB atau mengikuti batas Discord yang lebih rendah.");
-    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=? AND ticket_channel_id=? AND status='pending_payment'").bind(id,userId,interaction.channel_id).first();
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='pending_payment'").bind(id,userId).first();
     if (!ticket) return reply("Tiket tidak valid atau sudah diproses.");
     const buyerChannel=await setting(env,"buyer_list_channel_id");
     if (!/^[0-9]{15,22}$/.test(buyerChannel)) return reply("Buyer List Channel belum dikonfigurasi. Hubungi Admin.");
@@ -649,7 +644,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     try {
       const posted=await sendProofToOwner(env,ticket,attachment,bytes);
       const permanentUrl=posted?.attachments?.[0]?.url || attachment.url;
-      await env.DB.prepare("UPDATE storefront_tickets SET proof_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'").bind(String(permanentUrl),id).run();
+      await env.DB.prepare("UPDATE storefront_tickets SET proof_url=?,proof_message_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'").bind(String(permanentUrl),String(posted?.id||""),id).run();
     } catch (error) {
       await env.DB.prepare("UPDATE storefront_tickets SET proof_url='',status='pending_payment',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'").bind(id).run().catch(()=>{});
       console.error("Storefront proof forwarding failed",error);
@@ -660,7 +655,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
 
   if (type===3 && (customId.startsWith("storefront_paid:") || customId.startsWith("storefront_failed:"))) {
     const id=customId.split(":")[1];
-    if (!await isOwner(env,userId)) return reply("Hanya Owner yang dapat memutuskan pembayaran.");
+    if (!await isOwner(env,userId) && !await isAdmin(env,userId)) return reply("Hanya Admin atau Owner yang dapat memutuskan pembayaran.");
     const success=customId.startsWith("storefront_paid:");
     const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND status='proof_submitted'").bind(id).first();
     if (!ticket) return reply("Tiket sudah diproses atau tidak ditemukan.");
@@ -672,27 +667,27 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     const notice=success
       ? "Pembayaran diterima. Pesanan #"+id+" selesai. Terima kasih!"
       : "Pembayaran untuk pesanan #"+id+" ditolak Owner. Hubungi Admin jika ada kesalahan.";
+    const proofChannel=await setting(env,"buyer_list_channel_id");
+    if(ticket.proof_message_id && /^[0-9]{15,22}$/.test(proofChannel)) {
+      await sendDiscord(env,"/channels/"+proofChannel+"/messages/"+ticket.proof_message_id,env.DISCORD_BOT_TOKEN,{
+        method:"PATCH",body:JSON.stringify({components:[]})
+      }).catch(error=>console.error("Could not remove payment decision buttons",error));
+    }
     await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
       method:"POST",body:JSON.stringify({content:notice,allowed_mentions:{parse:[]}})
-    }).catch(error=>console.error("Could not notify storefront ticket",error));
-    await sendClosePanel(env,ticket,success?"Pembayaran diterima":"Pembayaran ditolak").catch(error=>console.error("Close panel delivery failed",error));
+    }).catch(error=>console.error("Could not notify storefront thread",error));
     if (success) {
       try {
         await notifyBuyerForReview(env,ticket);
       } catch (error) {
-        console.error("Storefront review DM failed",error);
+        console.error("Storefront thread rating prompt failed",error);
         await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
-          method:"POST",body:JSON.stringify({content:"Pembayaran telah diterima. Admin belum berhasil mengirim DM rating. Silakan hubungi Owner untuk memberikan ulasan."})
+          method:"POST",body:JSON.stringify({content:"Pembayaran telah diterima. Bot gagal mengirim tombol rating. Hubungi Admin untuk bantuan."})
         }).catch(()=>{});
       }
-    } else {
-      await sendDiscord(env,"/users/@me/channels",env.DISCORD_BOT_TOKEN,{
-        method:"POST",body:JSON.stringify({recipient_id:ticket.buyer_id})
-      }).then(dm=>sendDiscord(env,"/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{
-        method:"POST",body:JSON.stringify({content:notice})
-      })).catch(error=>console.error("Could not DM payment rejection",error));
     }
-    return reply(success ? "Pembayaran dikonfirmasi. Pesanan selesai dan pembeli diminta memberi rating." : "Pembayaran ditandai gagal. Pembeli sudah diberi pemberitahuan.");
+    const closePayload=await closePanelPayload(env,ticket,success?"Pembayaran diterima":"Pembayaran ditolak");
+    return Response.json({type:4,data:closePayload});
   }
 
   if (type===3 && customId.startsWith("storefront_rate:")) {
@@ -712,8 +707,8 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
   if (type===3 && customId.startsWith("storefront_close:")) {
     const id=customId.slice("storefront_close:".length);
     if(!await isAdmin(env,userId) && !await isOwner(env,userId)) return reply("Hanya Admin atau Owner yang dapat menutup tiket.");
-    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND ticket_channel_id=?").bind(id,interaction.channel_id).first();
-    if(!ticket) return reply("Tiket tidak ditemukan atau tombol ini bukan berada di dalam tiket.");
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=?").bind(id).first();
+    if(!ticket) return reply("Tiket tidak ditemukan.");
     if(!["completed","cancelled"].includes(ticket.status)) {
       const closed=await env.DB.prepare("UPDATE storefront_tickets SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status NOT IN ('completed','cancelled')").bind(id).run();
       if(Number(closed.meta?.changes||0)!==1) return reply("Status tiket berubah. Coba ulangi.");
