@@ -1,6 +1,6 @@
 import { discordApi } from "./discord.js";
 import { rupiah } from "./store.js";
-import { applyButtonConfig } from "./ui-config.js";
+import { applyButtonConfig, getUiConfig, renderText } from "./ui-config.js";
 
 async function sendDiscord(env,path,token,options={}) {
   if(options.body && typeof options.body==="string") { const payload=JSON.parse(options.body); options={...options,body:JSON.stringify(await applyButtonConfig(env,payload))}; }
@@ -135,7 +135,8 @@ async function createTicket(env, interaction, type, data) {
 }
 
 async function sendPriceQuote(env, channelId, ticket, total, discountPercent, discountAmount) {
-  const lines=[];
+  const ui=await getUiConfig(env);
+  const lines=["**"+renderText(ui.texts.set_price_panel_title,{order_id:ticket.id})+"**"];
   if (ticket.ticket_type==="robux") lines.push("Jumlah Robux: **"+Number(ticket.robux_amount).toLocaleString("id-ID")+"**");
   else lines.push("Item: **"+ticket.item_name+" × "+ticket.quantity+"**");
   lines.push("Subtotal: "+rupiah(ticket.subtotal_idr));
@@ -152,6 +153,7 @@ async function sendPriceQuote(env, channelId, ticket, total, discountPercent, di
 }
 
 async function showPaymentInstructions(env, interaction, ticket) {
+  const ui=await getUiConfig(env);
   const intro=await setting(env,"payment_methods_intro","Silakan pilih metode pembayaran di bawah ini.");
   const after=await setting(env,"payment_after_text","Setelah membayar, kirim bukti pembayaran melalui tombol di bawah.");
   const raw=await setting(env,"payment_methods_json","[]");
@@ -173,7 +175,7 @@ async function showPaymentInstructions(env, interaction, ticket) {
   await sendDiscord(env,"/channels/"+interaction.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
     method:"POST",
     body:JSON.stringify({
-      content:"Harga disetujui. Total pembayaran: **"+rupiah(ticket.total_idr)+"**\n\n"+intro+"\n"+after,
+      content:"**"+renderText(ui.texts.payment_panel_title,{order_id:ticket.id})+"**\nHarga disetujui. Total pembayaran: **"+rupiah(ticket.total_idr)+"**\n\n"+intro+"\n"+after,
       components:rows,
       allowed_mentions:{parse:[]}
     })
@@ -242,13 +244,14 @@ async function sendProofToOwner(env, ticket, attachment, bytes) {
 }
 
 async function notifyBuyerForReview(env, ticket) {
+  const ui=await getUiConfig(env);
   const dm=await sendDiscord(env,"/users/@me/channels",env.DISCORD_BOT_TOKEN,{
     method:"POST",body:JSON.stringify({recipient_id:ticket.buyer_id})
   });
   await sendDiscord(env,"/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{
     method:"POST",
     body:JSON.stringify({
-      content:"Terima kasih sudah berbelanja! Berikan rating untuk tiket #"+ticket.id+".",
+      content:renderText(ui.texts.rating_label,{user:ticket.buyer_name,order_id:ticket.id}),
       components:[{type:1,components:[{type:2,style:1,label:"Beri Rating",custom_id:"storefront_review:"+ticket.id}]}],
       allowed_mentions:{parse:[]}
     })
