@@ -1,5 +1,6 @@
 import { discordApi } from "./discord.js";
 import { rupiah } from "./store.js";
+import { canBuyerSubmitRating, canOwnerDecidePayment, needsPublishedReviewBeforeClose, canCloseTicket } from "./rating-flow.js";
 import { applyButtonConfig, getUiConfig, renderText } from "./ui-config.js";
 import {
   listCategories,
@@ -600,31 +601,90 @@ async function closePanelPayload(env,ticket,decision) {
   };
 }
 
-async function notifyBuyerForReview(env, ticket) {
-  const ui=await getUiConfig(env);
-  const payload={
-    content:"<@"+ticket.buyer_id+">\n**"+renderText(ui.texts.rating_title,{order_id:ticket.id})+"**\n"+renderText(ui.texts.rating_label,{user:ticket.buyer_name,order_id:ticket.id}),
-    components:ratingComponents(ticket.id,ui),
-    allowed_mentions:{parse:[]}
-  };
-  const viaDm=(await setting(env,"ticket_rating_via_dm","1"))!=="0";
-  if(viaDm) {
-    try {
-      const dm=await sendDiscord(env,"/users/@me/channels",env.DISCORD_BOT_TOKEN,{
-        method:"POST",body:JSON.stringify({recipient_id:ticket.buyer_id})
-      });
-      await sendDiscord(env,"/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{
-        method:"POST",body:JSON.stringify(payload)
-      });
-      return "dm";
-    } catch(error) {
-      console.warn("DM rating failed, falling back to thread:",error?.message||error);
-    }
+async function sendRatingPromptToBuyerThread(env,ticket) {
+  const key="ticket_rating_message:"+ticket.id;
+  const saved=await env.DB.prepare("SELECT value,updated_at FROM settings WHERE key=?").bind(key).first();
+  if(String(saved?.value||"").startsWith("sent:")) return String(saved.value).slice(5);
+  const reservation=await env.DB.prepare(
+    "INSERT INTO settings(key,value,updated_at) VALUES(?,'sending',CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value='sending',updated_at=CURRENT_TIMESTAMP WHERE settings.value='failed' OR (settings.value='sending' AND datetime(settings.updated_at)<=datetime('now','-2 minutes'))"
+  ).bind(key).run();
+  if(Number(reservation.meta?.changes||0)!==1) {
+    const latest=await setting(env,key,"");
+    if(latest.startsWith("sent:")) return latest.slice(5);
+    throw new Error("Pesan Rating sedang diproses. Coba lagi sebentar.");
   }
-  await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
-    method:"POST",body:JSON.stringify(payload)
+  try {
+    const ui=await getUiConfig(env);
+    const message=await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
+      method:"POST",
+      body:JSON.stringify({
+        content:"<@"+ticket.buyer_id+">\n**"+renderText(ui.texts.rating_title,{order_id:ticket.id})+"**\n"+renderText(ui.texts.rating_label,{user:ticket.buyer_name,order_id:ticket.id})+"\n\nSambil menunggu verifikasi Owner, silakan berikan penilaian untuk transaksi ini.",
+        components:ratingComponents(ticket.id,ui),
+        allowed_mentions:{parse:[]}
+      })
+    });
+    await env.DB.prepare("UPDATE settings SET value=?,updated_at=CURRENT_TIMESTAMP WHERE key=?").bind("sent:"+message.id,key).run();
+    return message.id;
+  } catch(error) {
+    await env.DB.prepare("UPDATE settings SET value='failed',updated_at=CURRENT_TIMESTAMP WHERE key=? AND value='sending'").bind(key).run().catch(()=>{});
+    throw error;
+  }
+}
+
+async function sendBuyerDecisionDM(env,ticket,success) {
+  const content=success
+    ? "Pembayaran untuk pesanan #"+ticket.id+" telah diterima Owner. Terima kasih telah berbelanja di DC STORE."
+    : "Pembayaran untuk pesanan #"+ticket.id+" ditolak Owner. Silakan hubungi Admin DC STORE untuk tindak lanjut.";
+  const dm=await sendDiscord(env,"/users/@me/channels",env.DISCORD_BOT_TOKEN,{
+    method:"POST",body:JSON.stringify({recipient_id:ticket.buyer_id})
   });
-  return "thread";
+  return sendDiscord(env,"/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{
+    method:"POST",body:JSON.stringify({content,allowed_mentions:{parse:[]}})
+  });
+}
+
+async function publishStorefrontReview(env,ticketId) {
+  const review=await env.DB.prepare(
+    "SELECT r.*,t.status AS ticket_status,t.payment_confirmation_status,t.ticket_type,t.robux_amount,t.item_name,t.quantity FROM storefront_reviews r JOIN storefront_tickets t ON t.id=r.ticket_id WHERE r.ticket_id=?"
+  ).bind(ticketId).first();
+  if(!review) throw new Error("Rating belum ditemukan di database.");
+  if(review.ticket_status!=="completed" || review.payment_confirmation_status!=="accepted") return false;
+  if(review.review_status==="published" && review.published_message_id) return true;
+
+  const channel=await setting(env,"review_channel_id");
+  if(!/^[0-9]{15,22}$/.test(channel)) throw new Error("Review Channel belum dikonfigurasi.");
+  const reservation=await env.DB.prepare(
+    "UPDATE storefront_reviews SET review_status='publishing',review_status_updated_at=CURRENT_TIMESTAMP WHERE ticket_id=? AND published_message_id='' AND (review_status IN ('ready_to_publish','failed') OR (review_status='publishing' AND datetime(review_status_updated_at)<=datetime('now','-2 minutes')))"
+  ).bind(ticketId).run();
+  if(Number(reservation.meta?.changes||0)!==1) {
+    const latest=await env.DB.prepare("SELECT review_status,published_message_id FROM storefront_reviews WHERE ticket_id=?").bind(ticketId).first();
+    if(latest?.review_status==="published" && latest.published_message_id) return true;
+    throw new Error("Publikasi Review sedang diproses atau belum siap. Coba ulangi Close beberapa saat lagi.");
+  }
+
+  try {
+    const message=await sendDiscord(env,"/channels/"+channel+"/messages",env.DISCORD_BOT_TOKEN,{
+      method:"POST",
+      body:JSON.stringify({
+        embeds:[{
+          title:"Review Pembelian",
+          color:0x5865F2,
+          description:"⭐".repeat(Number(review.rating))+"\n"+(review.comment||"Tanpa komentar"),
+          fields:[
+            {name:"Pembeli",value:String(review.buyer_name||"Buyer").slice(0,256),inline:true},
+            {name:"Produk",value:review.ticket_type==="robux"?Number(review.robux_amount).toLocaleString("id-ID")+" Robux":String(review.item_name||"Layanan")+" × "+Number(review.quantity||1),inline:true}
+          ],
+          footer:{text:"Ticket #"+ticketId}
+        }],
+        allowed_mentions:{parse:[]}
+      })
+    });
+    await env.DB.prepare("UPDATE storefront_reviews SET published_message_id=?,review_status='published',review_status_updated_at=CURRENT_TIMESTAMP WHERE ticket_id=?").bind(message.id,ticketId).run();
+    return true;
+  } catch(error) {
+    await env.DB.prepare("UPDATE storefront_reviews SET review_status='failed',review_status_updated_at=CURRENT_TIMESTAMP WHERE ticket_id=? AND review_status='publishing'").bind(ticketId).run().catch(()=>{});
+    throw error;
+  }
 }
 
 export async function syncStorefrontMenu(env) {
@@ -1118,16 +1178,59 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
       "UPDATE storefront_tickets SET proof_url=?,status='proof_submitted',updated_at=CURRENT_TIMESTAMP WHERE id=? AND buyer_id=? AND status='pending_payment'"
     ).bind(String(attachment.url || ""),id,userId).run();
     if (Number(changed.meta?.changes || 0)!==1) return reply("Bukti gagal disimpan. Tiket mungkin sudah diproses.");
+    let posted;
     try {
-      const posted=await sendProofToOwner(env,ticket,attachment,bytes);
+      posted=await sendProofToOwner(env,ticket,attachment,bytes);
       const permanentUrl=posted?.attachments?.[0]?.url || attachment.url;
       await env.DB.prepare("UPDATE storefront_tickets SET proof_url=?,proof_message_id=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'").bind(String(permanentUrl),String(posted?.id||""),id).run();
+      await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
+        method:"POST",
+        body:JSON.stringify({
+          content:"<@"+userId+"> Bukti pembayaran sudah diteruskan ke Owner. Setelah memastikan pembayaran selesai, tekan tombol Konfirmasi Pembayaran di bawah. Rating akan tersedia sambil menunggu verifikasi Owner.",
+          components:[{type:1,components:[{type:2,style:3,label:"Konfirmasi Pembayaran",custom_id:"storefront_payment_confirm:"+id}]}],
+          allowed_mentions:{parse:[]}
+        })
+      });
     } catch (error) {
-      await env.DB.prepare("UPDATE storefront_tickets SET proof_url='',status='pending_payment',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'").bind(id).run().catch(()=>{});
-      console.error("Storefront proof forwarding failed",error);
-      return reply("Bukti belum berhasil diteruskan ke Owner. Coba kirim ulang beberapa saat lagi.");
+      if(posted?.id) await sendDiscord(env,"/channels/"+buyerChannel+"/messages/"+posted.id,env.DISCORD_BOT_TOKEN,{method:"DELETE"}).catch(()=>{});
+      await env.DB.prepare("UPDATE storefront_tickets SET proof_url='',proof_message_id='',status='pending_payment',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'").bind(id).run().catch(()=>{});
+      console.error("Storefront proof forwarding or buyer confirmation prompt failed",error);
+      return reply("Bukti belum berhasil diproses sepenuhnya. Tidak ada verifikasi yang dapat dilakukan. Silakan coba unggah ulang.");
     }
-    return reply("Bukti pembayaran berhasil diunggah ke Buyer List dan menunggu pemeriksaan Owner.");
+    return reply("Bukti pembayaran diteruskan ke Owner. Tekan Konfirmasi Pembayaran di Buyer Thread untuk membuka Rating.");    return reply("Bukti pembayaran berhasil diunggah ke Buyer List dan menunggu pemeriksaan Owner.");
+  }
+
+  if (type===3 && customId.startsWith("storefront_payment_confirm:")) {
+    const id=customId.slice("storefront_payment_confirm:".length);
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=?").bind(id,userId).first();
+    if(!ticket || !["proof_submitted","completed"].includes(ticket.status)) return reply("Tiket tidak valid atau belum mengirim bukti pembayaran.");
+    if(ticket.payment_confirmation_status==="rejected" || ticket.status==="cancelled") return reply("Pembayaran sudah ditolak Owner. Rating tidak tersedia.");
+    if(ticket.payment_confirmation_status==="pending") {
+      const updated=await env.DB.prepare(
+        "UPDATE storefront_tickets SET payment_confirmation_status='payment_confirmed',buyer_payment_confirmed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND buyer_id=? AND status='proof_submitted' AND payment_confirmation_status='pending'"
+      ).bind(id,userId).run();
+      if(Number(updated.meta?.changes||0)!==1) {
+        const latest=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=?").bind(id,userId).first();
+        if(!canBuyerSubmitRating(latest)) return reply("Konfirmasi pembayaran tidak dapat diproses. Periksa status tiket atau hubungi Admin.");
+      }
+    }
+    ctx.waitUntil((async()=>{
+      try {
+        const latest=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=?").bind(id,userId).first();
+        if(!canBuyerSubmitRating(latest)) throw new Error("Status pembayaran belum mengizinkan Rating.");
+        await sendRatingPromptToBuyerThread(env,latest);
+        if(interaction.message?.id && interaction.channel_id) {
+          await sendDiscord(env,"/channels/"+interaction.channel_id+"/messages/"+interaction.message.id,env.DISCORD_BOT_TOKEN,{
+            method:"PATCH",body:JSON.stringify({components:[]})
+          });
+        }
+        await followup(env,interaction,{content:"Konfirmasi pembayaran tersimpan. Pesan Rating sudah dikirim ke Buyer Thread.",flags:64});
+      } catch(error) {
+        console.error("Buyer payment confirmation or Rating prompt failed",error);
+        await followup(env,interaction,{content:"Konfirmasi belum selesai diproses. Tombol tetap tersedia untuk mencoba lagi. "+String(error.message||"").slice(0,160),flags:64}).catch(()=>{});
+      }
+    })());
+    return Response.json({type:6});
   }
 
   if (type===3 && (customId.startsWith("storefront_paid:") || customId.startsWith("storefront_failed:"))) {
@@ -1136,11 +1239,12 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     const success=customId.startsWith("storefront_paid:");
     const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND status='proof_submitted'").bind(id).first();
     if (!ticket) return reply("Tiket sudah diproses atau tidak ditemukan.");
+    if(!canOwnerDecidePayment(ticket)) return reply("Menunggu Pembeli menekan Konfirmasi Pembayaran sebelum Owner memutuskan bukti.");
     const nextStatus=success ? "completed" : "cancelled";
+    const paymentStatus=success ? "accepted" : "rejected";
     const decision=await env.DB.prepare(
-      "UPDATE storefront_tickets SET status=?,owner_decision_by=?,owner_decision_at=CURRENT_TIMESTAMP,completed_at=CASE WHEN ?='completed' THEN CURRENT_TIMESTAMP ELSE completed_at END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'"
-    ).bind(nextStatus,userId,nextStatus,id).run();
-    if (Number(decision.meta?.changes || 0)!==1) return reply("Tiket sudah diputuskan sebelumnya.");
+      "UPDATE storefront_tickets SET status=?,payment_confirmation_status=?,owner_decision_by=?,owner_decision_at=CURRENT_TIMESTAMP,completed_at=CASE WHEN ?='completed' THEN CURRENT_TIMESTAMP ELSE completed_at END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted' AND payment_confirmation_status='payment_confirmed'"
+    ).bind(nextStatus,paymentStatus,userId,nextStatus,id).run();    if (Number(decision.meta?.changes || 0)!==1) return reply("Tiket sudah diputuskan sebelumnya.");
     const notice=success
       ? "Pembayaran diterima. Pesanan #"+id+" selesai. Terima kasih!"
       : "Pembayaran untuk pesanan #"+id+" ditolak Owner. Hubungi Admin jika ada kesalahan.";
@@ -1150,9 +1254,16 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
         method:"PATCH",body:JSON.stringify({components:[]})
       }).catch(error=>console.error("Could not remove payment decision buttons",error));
     }
+    if(success) {
+      await env.DB.prepare("UPDATE storefront_reviews SET review_status='ready_to_publish',review_status_updated_at=CURRENT_TIMESTAMP WHERE ticket_id=? AND review_status='pending_verification'").bind(id).run();
+      ctx.waitUntil(publishStorefrontReview(env,id).catch(error=>console.error("Review publication after Owner approval failed",error)));
+    } else {
+      await env.DB.prepare("UPDATE storefront_reviews SET review_status='rejected',review_status_updated_at=CURRENT_TIMESTAMP WHERE ticket_id=? AND review_status IN ('pending_verification','ready_to_publish','failed')").bind(id).run();
+    }
     await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
       method:"POST",body:JSON.stringify({content:notice,allowed_mentions:{parse:[]}})
     }).catch(error=>console.error("Could not notify storefront thread",error));
+    ctx.waitUntil(sendBuyerDecisionDM(env,ticket,success).catch(error=>console.error("Buyer decision DM failed",error)));
     return Response.json({type:4,data:{
       content:"Keputusan pembayaran tersimpan untuk tiket #"+id+". Gunakan tombol Close Tiket pada Panel Admin di private thread Admin Claim Channel untuk menutup Thread pembeli.",
       flags:64,
@@ -1163,8 +1274,9 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
   if (type===3 && customId.startsWith("storefront_rate:")) {
     const [,rawStars,id]=customId.split(":");
     const stars=Number(rawStars);
-    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='completed'").bind(id,userId).first();
-    if(!ticket) return reply("Pesanan selesai tidak ditemukan atau bukan milikmu.");
+    if(!Number.isInteger(stars) || stars<1 || stars>5) return reply("Pilihan rating tidak valid.");
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=?").bind(id,userId).first();
+    if(!canBuyerSubmitRating(ticket)) return reply("Rating hanya tersedia setelah Pembeli mengonfirmasi pembayaran dan sebelum transaksi ditolak.");
     const existing=await env.DB.prepare("SELECT 1 FROM storefront_reviews WHERE ticket_id=?").bind(id).first();
     if(existing) return reply("Rating untuk pesanan ini sudah pernah dikirim.");
     const ui=await getUiConfig(env);
@@ -1210,8 +1322,8 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
 
   if (type===3 && customId.startsWith("storefront_review:")) {
     const id=customId.slice("storefront_review:".length);
-    const ticket=await env.DB.prepare("SELECT id FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='completed'").bind(id,userId).first();
-    if (!ticket) return reply("Tiket selesai tidak ditemukan atau bukan milikmu.");
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=?").bind(id,userId).first();
+    if (!canBuyerSubmitRating(ticket)) return reply("Rating hanya tersedia setelah Pembeli mengonfirmasi pembayaran dan sebelum transaksi ditolak.");
     return modal("storefront_review_modal:"+id,"Rating Pembelian",[
       {id:"rating",label:"Rating 1 sampai 5",min:1,max:1,placeholder:"5"},
       {id:"comment",label:"Komentar (opsional)",required:false,max:500,paragraph:true}
@@ -1224,43 +1336,46 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     const id=feedbackFlow?parts[1]:customId.slice("storefront_review_modal:".length);
     const rating=feedbackFlow?Number(parts[2]):Number(getValue(interaction,"rating"));
     const comment=(feedbackFlow?getValue(interaction,"feedback"):getValue(interaction,"comment")).slice(0,500);
-    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='completed'").bind(id,userId).first();
-    if (!ticket || !Number.isInteger(rating) || rating<1 || rating>5) return reply("Rating tidak valid atau tiket bukan milikmu.");
-    const saved=await env.DB.prepare(
-      "INSERT INTO storefront_reviews(ticket_id,buyer_id,buyer_name,rating,comment) VALUES(?,?,?,?,?) ON CONFLICT(ticket_id) DO NOTHING"
-    ).bind(id,userId,ticket.buyer_name,rating,comment).run();
-    if (Number(saved.meta?.changes || 0)!==1) return reply("Rating untuk tiket ini sudah pernah dikirim.");
-    const reviewChannel=await setting(env,"review_channel_id");
-    if (/^[0-9]{15,22}$/.test(reviewChannel)) {
-      const message=await sendDiscord(env,"/channels/"+reviewChannel+"/messages",env.DISCORD_BOT_TOKEN,{
-        method:"POST",
-        body:JSON.stringify({
-          embeds:[{
-            title:"Review Pembelian",
-            color:0x5865F2,
-            description:"⭐".repeat(rating)+"\n"+(comment || "Tanpa komentar"),
-            fields:[
-              {name:"Pembeli",value:ticket.buyer_name || "Buyer",inline:true},
-              {name:"Produk",value:ticket.ticket_type==="robux" ? Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux" : ticket.item_name+" × "+ticket.quantity,inline:true}
-            ],
-            footer:{text:"Ticket #"+id}
-          }],
-          allowed_mentions:{parse:[]}
-        })
-      });
-      await env.DB.prepare("UPDATE storefront_reviews SET published_message_id=? WHERE ticket_id=?").bind(message.id,id).run();
-    }
-    if(await setting(env,"ticket_rating_prompt:"+id,"")==="thread") {
+    if(!Number.isInteger(rating) || rating<1 || rating>5) return reply("Rating harus berupa angka 1 sampai 5.");
+    ctx.waitUntil((async()=>{
       try {
-        await sendDiscord(env,"/channels/"+ticket.ticket_channel_id,env.DISCORD_BOT_TOKEN,{method:"DELETE"});
-        await env.DB.prepare("UPDATE settings SET value='rated',updated_at=CURRENT_TIMESTAMP WHERE key=?").bind("ticket_rating_prompt:"+id).run();
+        const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=?").bind(id,userId).first();
+        if(!canBuyerSubmitRating(ticket)) {
+          await followup(env,interaction,{content:"Rating tidak valid, transaksi ditolak, atau konfirmasi pembayaran belum dilakukan.",flags:64});
+          return;
+        }
+        const saved=await env.DB.prepare(
+          "INSERT INTO storefront_reviews(ticket_id,buyer_id,buyer_name,rating,comment,review_status,review_status_updated_at) VALUES(?,?,?,?,?,'pending_verification',CURRENT_TIMESTAMP) ON CONFLICT(ticket_id) DO NOTHING"
+        ).bind(id,userId,ticket.buyer_name,rating,comment).run();
+        if(Number(saved.meta?.changes||0)!==1) {
+          await followup(env,interaction,{content:"Rating untuk pesanan ini sudah pernah dikirim.",flags:64});
+          return;
+        }
+        let published=false;
+        if(ticket.payment_confirmation_status==="accepted" && ticket.status==="completed") {
+          await env.DB.prepare("UPDATE storefront_reviews SET review_status='ready_to_publish',review_status_updated_at=CURRENT_TIMESTAMP WHERE ticket_id=? AND review_status='pending_verification'").bind(id).run();
+          try { published=await publishStorefrontReview(env,id); }
+          catch(error) { console.error("Review publication after rating submission failed",error); }
+        }
+        const prompt=await setting(env,"ticket_rating_message:"+id,"");
+        if(prompt.startsWith("sent:")) {
+          await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages/"+prompt.slice(5),env.DISCORD_BOT_TOKEN,{
+            method:"PATCH",body:JSON.stringify({components:[]})
+          }).catch(error=>console.error("Could not disable completed rating buttons",error));
+        }
+        const message=published
+          ? "Terima kasih! Rating tersimpan dan berhasil dipublikasikan ke Review Channel."
+          : "Terima kasih! Rating dan feedback tersimpan. Review akan dipublikasikan setelah Owner menerima pembayaran.";
+        await followup(env,interaction,{content:message,flags:64});
       } catch(error) {
-        if(error.status===404) await env.DB.prepare("UPDATE settings SET value='rated',updated_at=CURRENT_TIMESTAMP WHERE key=?").bind("ticket_rating_prompt:"+id).run();
-        else console.error("Rated buyer thread cleanup failed; retry remains possible",error);
+        console.error("Storefront rating submission failed",error);
+        await followup(env,interaction,{content:"Rating belum berhasil diproses. Silakan coba lagi. "+String(error.message||"").slice(0,160),flags:64}).catch(()=>{});
       }
-    }
-    return reply("Terima kasih! Rating kamu tersimpan.");
+    })());
+    return Response.json({type:5,data:{flags:64}});
   }
+
+  return null;
 
   return null;
 }
@@ -1269,32 +1384,46 @@ async function executeCloseTicket(env, interaction, ctx, id, userId) {
   const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=?").bind(id).first();
   if(!ticket) return reply("Tiket tidak ditemukan.");
   if(!["completed","cancelled"].includes(ticket.status)) {
-    const closed=await env.DB.prepare("UPDATE storefront_tickets SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status NOT IN ('completed','cancelled')").bind(id).run();
-    if(Number(closed.meta?.changes||0)!==1) return reply("Status tiket berubah. Coba ulangi.");
+    return reply("Close belum diizinkan. Transaksi harus menunggu keputusan Verifikasi Owner terlebih dahulu.");
+  }
+  if(needsPublishedReviewBeforeClose(ticket)) {
+    const review=await env.DB.prepare("SELECT review_status,published_message_id FROM storefront_reviews WHERE ticket_id=?").bind(id).first();
+    if(!review) return reply("Close ditahan. Pembeli belum mengirim Rating dan feedback untuk transaksi ini.");
   }
   await logTicketActivity(env,id,userId,"admin","ticket_closed",{previous_status:ticket.status});
   const channelId=ticket.ticket_channel_id;
   ctx.waitUntil((async()=>{
-    const ratingKey="ticket_rating_prompt:"+id;
     try {
-      if(ticket.status==="completed") {
-        const reservation=await env.DB.prepare("INSERT OR IGNORE INTO settings(key,value,updated_at) VALUES(?, 'sending', CURRENT_TIMESTAMP)").bind(ratingKey).run();
-        if(Number(reservation.meta?.changes||0)===1) {
-          try {
-            const delivery=await notifyBuyerForReview(env,ticket);
-            await env.DB.prepare("UPDATE settings SET value=?,updated_at=CURRENT_TIMESTAMP WHERE key=?").bind(delivery,ratingKey).run();
-          } catch(error) {
-            await env.DB.prepare("DELETE FROM settings WHERE key=? AND value='sending'").bind(ratingKey).run().catch(()=>{});
-            console.error("Post-close rating prompt failed",error);
+      if(needsPublishedReviewBeforeClose(ticket)) {
+        let review=await env.DB.prepare("SELECT review_status,published_message_id FROM storefront_reviews WHERE ticket_id=?").bind(id).first();
+        if(!review) {
+          await followup(env,interaction,{content:"Close dibatalkan. Rating Pembeli belum tersimpan, jadi Admin Thread tetap dipertahankan.",flags:64});
+          return;
+        }
+        if(review.review_status!=="published" || !review.published_message_id) {
+          await env.DB.prepare("UPDATE storefront_reviews SET review_status='ready_to_publish',review_status_updated_at=CURRENT_TIMESTAMP WHERE ticket_id=? AND review_status IN ('pending_verification','failed')").bind(id).run();
+          try { await publishStorefrontReview(env,id); }
+          catch(error) {
+            await followup(env,interaction,{content:"Review belum berhasil dipublikasikan. Admin Thread tidak dihapus. "+String(error.message||"Periksa Review Channel dan izin bot.").slice(0,220),flags:64});
+            return;
           }
+          review=await env.DB.prepare("SELECT review_status,published_message_id FROM storefront_reviews WHERE ticket_id=?").bind(id).first();
+        }
+        if(!canCloseTicket(ticket,review)) {
+          await followup(env,interaction,{content:"Validasi Review gagal. Status publikasi belum published atau message ID belum tersimpan. Admin Thread tetap dipertahankan.",flags:64});
+          return;
         }
       }
-      const ratingDelivery=await setting(env,ratingKey,"");
-      const buyerThreadDeleted=ticket.status!=="completed" || ratingDelivery==="dm" || ratingDelivery==="rated";
-      if(buyerThreadDeleted) {
-        try { await sendDiscord(env,"/channels/"+channelId,env.DISCORD_BOT_TOKEN,{method:"DELETE"}); }
-        catch(error) { if(error.status!==404) throw error; }
+
+      let buyerThreadDeleted=false;
+      try {
+        await sendDiscord(env,"/channels/"+channelId,env.DISCORD_BOT_TOKEN,{method:"DELETE"});
+        buyerThreadDeleted=true;
+      } catch(error) {
+        if(error.status===404) buyerThreadDeleted=true;
+        else throw error;
       }
+
       const adminPanelThread=await setting(env,"admin_ticket_panel_thread:"+id,"");
       let adminPanelDeleted=!adminPanelThread;
       if(adminPanelThread) {
@@ -1311,13 +1440,13 @@ async function executeCloseTicket(env, interaction, ctx, id, userId) {
         env.DB.prepare("DELETE FROM settings WHERE key=?").bind("admin_ticket_panel_message:"+id)
       ]);
       await followup(env,interaction,{content:(buyerThreadDeleted
-        ? "Thread pembeli berhasil dihapus."
-        : "Rating belum berhasil dikirim lewat DM. Thread pembeli dipertahankan sementara untuk tindak lanjut.")+" "+(adminPanelDeleted
-        ? "Private thread panel Admin telah dihapus."
-        : "Private thread Admin gagal dihapus dan referensinya disimpan agar dapat dipulihkan. Periksa izin Manage Threads bot.")});
+        ? "Buyer Thread berhasil dihapus."
+        : "Buyer Thread belum berhasil dihapus.")+" "+(adminPanelDeleted
+        ? "Review tervalidasi dan Private Admin Thread berhasil dihapus."
+        : "Private Admin Thread gagal dihapus. Referensinya disimpan untuk pemulihan. Periksa izin Manage Threads bot."),flags:64});
     } catch(error) {
       console.error("Storefront thread deletion failed",error);
-      await followup(env,interaction,{content:"Status tiket sudah ditutup, tetapi proses penghapusan thread belum lengkap. Referensi thread dipertahankan untuk pemulihan. Periksa izin Manage Threads bot. Detail: "+String(error.message||"Discord API error").slice(0,180)});
+      await followup(env,interaction,{content:"Close belum selesai. Thread Admin dipertahankan jika penghapusan gagal. Periksa izin Manage Threads bot. Detail: "+String(error.message||"Discord API error").slice(0,180),flags:64}).catch(()=>{});
     }
   })());
   return Response.json({type:5,data:{flags:64}});
