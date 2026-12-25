@@ -227,8 +227,9 @@ async function sendProofToOwner(env, ticket, attachment, bytes) {
     ]}],
     allowed_mentions:{parse:[]}
   };
+  const configured=await applyButtonConfig(env,payload);
   const form=new FormData();
-  form.append("payload_json",JSON.stringify(payload));
+  form.append("payload_json",JSON.stringify(configured));
   form.append("files[0]",new Blob([bytes],{type:contentType}),filename);
   const response=await fetch("https://discord.com/api/v10/channels/"+channel+"/messages",{
     method:"POST",
