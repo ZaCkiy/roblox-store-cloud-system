@@ -87,7 +87,7 @@ async function adminApi(request, env, url) {
   }
   if (url.pathname === "/api/settings" && request.method === "POST") {
     const b = await request.json();
-    const channelKeys = ["dashboard_channel_id","ticket_channel_id","buyer_list_channel_id"];
+    const channelKeys = ["dashboard_channel_id","ticket_channel_id","buyer_list_channel_id","review_channel_id"];
     for (const key of channelKeys) if (b[key] !== undefined && String(b[key]).trim() !== "" && !/^\d{15,22}$/.test(String(b[key]).trim())) return json({error:key+" harus berupa Discord Channel ID yang valid."},400);
     if (b.top_buyer_limit !== undefined && (!Number.isInteger(Number(b.top_buyer_limit)) || Number(b.top_buyer_limit)<1 || Number(b.top_buyer_limit)>25)) return json({error:"Batas Top Buyer harus 1 sampai 25."},400);
     if (b.owner_discord_id !== undefined && String(b.owner_discord_id).trim() !== "" && !/^\d{15,22}$/.test(String(b.owner_discord_id).trim())) return json({error:"Owner Discord User ID harus berupa ID Discord 15-22 digit."},400);
@@ -96,7 +96,7 @@ async function adminApi(request, env, url) {
     for (const key of ["store_name","dashboard_title"]) if (b[key] !== undefined && String(b[key]).length>100) return json({error:key+" maksimal 100 karakter."},400);
     if (b.payment_instructions !== undefined && String(b.payment_instructions).length>1500) return json({error:"Instruksi pembayaran maksimal 1500 karakter."},400);
     for (const key of ["payment_methods_intro","payment_after_text"]) if (b[key] !== undefined && String(b[key]).length>1500) return json({error:"Teks pembayaran maksimal 1500 karakter."},400);
-    const allowed = ["store_name","dashboard_channel_id","ticket_channel_id","buyer_list_channel_id","payment_instructions","payment_methods_intro","payment_after_text","dashboard_title","dashboard_color","operational_status","top_buyer_limit","owner_discord_id"];
+    const allowed = ["store_name","dashboard_channel_id","ticket_channel_id","buyer_list_channel_id","review_channel_id","payment_instructions","payment_methods_intro","payment_after_text","dashboard_title","dashboard_color","operational_status","top_buyer_limit","owner_discord_id"];
     const stmt = allowed.filter(k=>b[k] !== undefined).map(k=>env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(k,String(b[k]).trim()));
     if (stmt.length) await env.DB.batch(stmt);
     return json({ ok:true });
