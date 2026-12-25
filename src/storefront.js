@@ -87,7 +87,8 @@ async function adminThreadMembers(env) {
 }
 
 async function refreshClaimPanel(env) {
-  const channelId=await setting(env,"ticket_channel_id");
+  const channelId=await setting(env,"admin_claim_channel_id");
+  if(!/^[0-9]{15,22}$/.test(channelId)) return;
   if(!/^[0-9]{15,22}$/.test(channelId)) return;
   const result=await env.DB.prepare("SELECT id,buyer_name,ticket_type,item_name,quantity,robux_amount FROM storefront_tickets WHERE status='awaiting_claim' ORDER BY created_at ASC LIMIT 25").all();
   const tickets=result.results||[];
@@ -104,16 +105,29 @@ async function refreshClaimPanel(env) {
   const content=renderText(ui.texts.claim_panel_title,{count})+nl+renderText(ui.texts.claim_panel_body,{count})+(lines.length?nl+nl+lines.join(nl):nl+nl+"Tidak ada tiket yang menunggu Claim.")+overflow;
   const payload={content:content.slice(0,1900),components,allowed_mentions:{parse:[]}};
   const oldId=await setting(env,"claim_panel_message_id","");
+  const oldChannelId=await setting(env,"claim_panel_channel_id",await setting(env,"ticket_channel_id"));
   let message;
-  if(oldId) {
+  if(oldId && oldChannelId===channelId) {
     try { message=await sendDiscord(env,"/channels/"+channelId+"/messages/"+oldId,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)}); }
     catch(error) { if(error.status!==404) throw error; }
   }
   if(!message) {
     message=await sendDiscord(env,"/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
-    await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('claim_panel_message_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(message.id).run();
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('claim_panel_message_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(message.id),
+      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('claim_panel_channel_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(channelId)
+    ]);
+    if(oldId && oldChannelId && oldChannelId!==channelId) {
+      await sendDiscord(env,"/channels/"+oldChannelId+"/messages/"+oldId,env.DISCORD_BOT_TOKEN,{method:"DELETE"}).catch(error=>{if(error.status!==404)console.error("Old claim panel cleanup failed",error)});
+    }
   }
   return message;
+}
+
+export async function syncClaimPanel(env) {
+  const channelId=await setting(env,"admin_claim_channel_id");
+  if(!/^[0-9]{15,22}$/.test(channelId)) throw new Error("Admin Claim Channel ID belum dikonfigurasi.");
+  return refreshClaimPanel(env);
 }
 
 async function createTicket(env, interaction, type, data) {
