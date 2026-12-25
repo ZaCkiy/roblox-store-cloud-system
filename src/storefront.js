@@ -480,7 +480,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
   if (type===3 && customId.startsWith("storefront_set_price:")) {
     const id=customId.slice("storefront_set_price:".length);
     if (!await isAdmin(env,userId)) return reply("Akses ditolak. Hanya Admin terdaftar yang dapat menentukan harga.");
-    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND ticket_channel_id=? AND claimed_by=? AND status='awaiting_price'").bind(id,interaction.channel_id,userId).first();
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND claimed_by=? AND status='awaiting_price'").bind(id,userId).first();
     if (!ticket) return reply("Tiket tidak ditemukan atau bukan hasil Claim kamu.");
     const isRobux=ticket.ticket_type==="robux";
     return modal("storefront_price_modal:"+id,isRobux?"Tetapkan Harga Robux":"Tetapkan Harga Limited Item",[
