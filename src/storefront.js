@@ -1,6 +1,19 @@
 import { discordApi } from "./discord.js";
 import { rupiah } from "./store.js";
 import { applyButtonConfig, getUiConfig, renderText } from "./ui-config.js";
+import {
+  listCategories,
+  getCategoryBySlug,
+  buildModalRowsForStep,
+  validateFieldAnswers,
+  calculateServicePrice,
+  buildMainMenuButtonRows,
+  listPaymentMethods,
+  saveTicketSnapshotAndFields,
+  getTicketSnapshot,
+  logPriceOffer,
+  logTicketActivity
+} from "./services-v2.js";
 
 async function sendDiscord(env,path,token,options={}) {
   if(options.body && typeof options.body==="string") { const payload=JSON.parse(options.body); options={...options,body:JSON.stringify(await applyButtonConfig(env,payload))}; }
@@ -89,22 +102,44 @@ async function adminThreadMembers(env) {
 async function createAdminTicketPanel(env,ticket,interaction) {
   const parent=await setting(env,"admin_claim_channel_id");
   if(!/^[0-9]{15,22}$/.test(parent)) throw new Error("Admin Claim Channel ID belum dikonfigurasi.");
-  const admins=await adminThreadMembers(env);
+  const onlyClaimerAndOwner=(await setting(env,"ticket_admin_only_claimer_and_owner","1"))!=="0";
+  let admins;
+  if(onlyClaimerAndOwner) {
+    const ownerId=await setting(env,"owner_discord_id","");
+    admins=[...new Set([String(ticket.claimed_by||""),String(ownerId||"")].filter(id=>/^[0-9]{15,22}$/.test(id)))];
+  } else {
+    admins=await adminThreadMembers(env);
+  }
   if(!admins.length) throw new Error("Tidak ada Admin atau Owner untuk ditambahkan ke panel tiket.");
   const thread=await sendDiscord(env,"/channels/"+parent+"/threads",env.DISCORD_BOT_TOKEN,{
     method:"POST",body:JSON.stringify({name:("admin-"+ticket.id).slice(0,100),type:12,invitable:false,auto_archive_duration:1440})
   });
   try {
     for(const adminId of admins) await sendDiscord(env,"/channels/"+thread.id+"/thread-members/"+adminId,env.DISCORD_BOT_TOKEN,{method:"PUT",body:"{}"});
-    const detail=ticket.ticket_type==="robux"?Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux":String(ticket.item_name||"Limited Item")+" × "+Number(ticket.quantity||1);
+    const serviceLabel=ticket.service_name_snapshot||(ticket.ticket_type==="robux"?"Robux Visend":"Limited Item");
+    const detail=ticket.ticket_type==="robux"
+      ? Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux"
+      : (ticket.item_name||serviceLabel)+" × "+Number(ticket.quantity||1);
+    const pricingMode=ticket.pricing_mode||"admin_per_unit";
+    const actionButtons=[
+      {type:2,style:5,label:"Buka Thread Tiket",url:"https://discord.com/channels/"+interaction.guild_id+"/"+ticket.ticket_channel_id}
+    ];
+    if(pricingMode==="buyer_proposal" && Number(ticket.proposed_price_idr||0)>0) {
+      actionButtons.push({type:2,style:3,label:"Terima Pengajuan",custom_id:"storefront_accept_proposal:"+ticket.id});
+      actionButtons.push({type:2,style:1,label:"Counteroffer Harga",custom_id:"storefront_set_price:"+ticket.id});
+    } else if(pricingMode==="manual_fee") {
+      actionButtons.push({type:2,style:1,label:"Tetapkan Fee Rekber",custom_id:"storefront_set_price:"+ticket.id});
+    } else {
+      actionButtons.push({type:2,style:1,label:ticket.ticket_type==="robux"?"Tetapkan/Ubah Harga":"Tetapkan Harga",custom_id:"storefront_set_price:"+ticket.id});
+    }
+    actionButtons.push({type:2,style:4,label:"Close Tiket",custom_id:"storefront_close:"+ticket.id});
+    const proposalLine=pricingMode==="buyer_proposal" && Number(ticket.proposed_price_idr||0)>0
+      ? "\nPengajuan Buyer: **"+rupiah(ticket.proposed_price_idr)+"**"
+      : "";
     const message=await sendDiscord(env,"/channels/"+thread.id+"/messages",env.DISCORD_BOT_TOKEN,{
       method:"POST",body:JSON.stringify({
-        content:"**Panel Admin · Tiket #"+ticket.id+"**\nPembeli: <@"+ticket.buyer_id+">\nPesanan: "+detail+"\nAdmin Claim: <@"+String(ticket.claimed_by||"")+">\n\nPanel ini berada di private thread khusus Admin.",
-        components:[{type:1,components:[
-          {type:2,style:5,label:"Buka Thread Tiket",url:"https://discord.com/channels/"+interaction.guild_id+"/"+ticket.ticket_channel_id},
-          {type:2,style:1,label:"Tetapkan Harga "+(ticket.ticket_type==="robux"?"Robux":"Limited Item"),custom_id:"storefront_set_price:"+ticket.id},
-          {type:2,style:4,label:"Close Tiket",custom_id:"storefront_close:"+ticket.id}
-        ]}],allowed_mentions:{parse:[]}
+        content:"**Panel Admin · Tiket #"+ticket.id+"**\nLayanan: **"+serviceLabel+"**\nPembeli: <@"+ticket.buyer_id+">\nPesanan: "+detail+proposalLine+"\nAdmin Claim: <@"+String(ticket.claimed_by||"")+">\n\nPanel ini berada di private thread khusus Admin Claim & Owner.",
+        components:[{type:1,components:actionButtons.slice(0,5)}],allowed_mentions:{parse:[]}
       })
     });
     await env.DB.batch([
@@ -121,7 +156,7 @@ async function createAdminTicketPanel(env,ticket,interaction) {
 async function refreshClaimPanel(env) {
   const channelId=await setting(env,"admin_claim_channel_id");
   if(!/^[0-9]{15,22}$/.test(channelId)) return;
-  const result=await env.DB.prepare("SELECT id,buyer_name,ticket_type,item_name,quantity,robux_amount FROM storefront_tickets WHERE status='awaiting_claim' ORDER BY created_at ASC").all();
+  const result=await env.DB.prepare("SELECT id,buyer_name,ticket_type,service_slug,service_name_snapshot,item_name,quantity,robux_amount FROM storefront_tickets WHERE status='awaiting_claim' ORDER BY created_at ASC").all();
   const tickets=result.results||[];
   const ui=await getUiConfig(env);
   const activeKeys=new Set();
@@ -131,9 +166,10 @@ async function refreshClaimPanel(env) {
   for(const ticket of tickets) {
     const key="claim_ticket_message:"+ticket.id;
     activeKeys.add(key);
+    const serviceLabel=ticket.service_name_snapshot||(ticket.ticket_type==="robux"?"Robux Visend":"Limited Item");
     const detail=ticket.ticket_type==="robux"
-      ? Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux"
-      : String(ticket.item_name||"Limited Item")+" × "+Number(ticket.quantity||1);
+      ? serviceLabel+" · "+Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux"
+      : serviceLabel+" · "+String(ticket.item_name||serviceLabel)+" × "+Number(ticket.quantity||1);
     const content=[
       "## Tiket Menunggu Admin",
       "**Ticket ID:** #"+ticket.id,
@@ -180,7 +216,7 @@ export async function syncClaimPanel(env) {
   return refreshClaimPanel(env);
 }
 
-async function createTicket(env, interaction, type, data) {
+async function createTicket(env, interaction, category, answers, discountCheck = { code: "", percent: 0 }) {
   const user=interaction.member?.user || interaction.user || {};
   if (!/^[0-9]{15,22}$/.test(String(user.id || ""))) throw new Error("Discord User ID pembeli tidak valid.");
   const parent=await setting(env,"ticket_channel_id");
@@ -188,7 +224,11 @@ async function createTicket(env, interaction, type, data) {
   const admins=await adminThreadMembers(env);
   if (!admins.length) throw new Error("Belum ada Admin atau Owner yang terdaftar untuk menerima tiket.");
 
-  const prefix=type==="robux" ? "robux-" : "limited-";
+  const legacyType=category.legacy_ticket_type==="robux"?"robux":"limited_item";
+  const slug=String(category.slug||legacyType);
+  const serviceName=String(category.name||slug);
+  const pricingMode=category.pricing_mode||"admin_per_unit";
+  const prefix=slug.replace(/[^a-z0-9]/g,"-").slice(0,16)+"-";
   const suffix=String(user.username || "buyer").toLowerCase().replace(/[^a-z0-9-]/g,"-").replace(/-+/g,"-").slice(0,55) || "buyer";
   const thread=await sendDiscord(env,"/channels/"+parent+"/threads",env.DISCORD_BOT_TOKEN,{
     method:"POST",
@@ -201,20 +241,73 @@ async function createTicket(env, interaction, type, data) {
       await sendDiscord(env,"/channels/"+thread.id+"/thread-members/"+adminId,env.DISCORD_BOT_TOKEN,{method:"PUT",body:"{}"});
     }
 
-    const item=type==="limited_item" ? data.item_name : "Robux";
+    const roblox=String(answers.roblox_username||"");
+    const robuxAmount=legacyType==="robux"?Math.max(0,Number(answers.robux_amount||0)):0;
+    const quantity=legacyType==="robux"?1:Math.max(1,Number(answers.quantity||1));
+    const itemName=legacyType==="robux"
+      ? serviceName
+      : String(answers.item_name||answers.ugc_service_type||serviceName).slice(0,100);
+    const proposedPrice=pricingMode==="buyer_proposal"?Math.max(0,Number(answers.proposed_price_idr||0)):0;
+    const discountCode=category.pricing?.allow_discount_code?String(discountCheck.code||""):"";
+
     await env.DB.prepare(
-      "INSERT INTO storefront_tickets(id,buyer_id,buyer_name,ticket_channel_id,ticket_type,roblox_username,item_name,quantity,robux_amount,discount_code,status) VALUES(?,?,?,?,?,?,?,?,?,?, 'awaiting_claim')"
+      `INSERT INTO storefront_tickets
+       (id,buyer_id,buyer_name,ticket_channel_id,ticket_type,service_slug,service_name_snapshot,pricing_mode,roblox_username,item_name,quantity,robux_amount,proposed_price_idr,discount_code,status)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,'awaiting_claim')`
     ).bind(
-      id,user.id,String(user.global_name || user.username || "Buyer").slice(0,100),thread.id,type,
-      data.roblox_username,item,data.quantity || 1,data.robux_amount || 0,data.discount_code || ""
+      id,user.id,String(user.global_name || user.username || "Buyer").slice(0,100),thread.id,
+      legacyType,slug,serviceName,pricingMode,
+      roblox,itemName,quantity,robuxAmount,proposedPrice,discountCode
     ).run();
 
-    const summary=type==="robux"
-      ? "Jumlah: **"+data.robux_amount.toLocaleString("id-ID")+" Robux**\nEstimasi harga: **"+rupiah(data.robux_amount*13)+"**"
-      : "Item: **"+item+"**\nJumlah: **"+data.quantity+"**\nHarga satuan akan ditentukan Admin.";
+    await saveTicketSnapshotAndFields(env,id,category,answers);
+    if(pricingMode==="buyer_proposal" && proposedPrice>0) {
+      await logPriceOffer(env,{
+        ticketId:id,actorId:user.id,actorRole:"buyer",action:"proposal",
+        unitPriceIdr:proposedPrice,quantity:1,subtotalIdr:proposedPrice,totalIdr:proposedPrice,
+        note:String(answers.notes||""),status:"pending"
+      });
+    }
+    await logTicketActivity(env,id,user.id,"buyer","ticket_created",{service_slug:slug,pricing_mode:pricingMode});
+
+    const fieldLines=(category.fields||[])
+      .filter(f=>answers[f.field_key] && f.field_key!=="discount_code")
+      .map(f=>"**"+(f.label||f.field_key)+":** "+String(answers[f.field_key]).slice(0,300));
+    let estimateLine="";
+    if(pricingMode==="auto_per_unit") {
+      const unitRate=Number(category.pricing?.default_unit_price_idr||13);
+      const calc=calculateServicePrice({
+        pricingMode:"auto_per_unit",
+        unitPriceIdr:unitRate,
+        quantity:robuxAmount,
+        discountPercent:discountCheck.percent||0,
+        allowDiscountCode:Boolean(category.pricing?.allow_discount_code)
+      });
+      if(calc.ok) estimateLine="\nEstimasi harga ("+rupiah(unitRate)+"/Robux): **"+rupiah(calc.total_idr)+"**";
+    } else if(pricingMode==="buyer_proposal" && proposedPrice>0) {
+      estimateLine="\nPengajuan harga Buyer: **"+rupiah(proposedPrice)+"** (menunggu keputusan Admin)";
+    } else if(pricingMode==="manual_fee") {
+      estimateLine="\nFee rekber akan ditentukan manual oleh Admin setelah Claim.";
+    } else if(pricingMode==="admin_fixed") {
+      estimateLine="\nHarga total akan ditentukan Admin setelah memeriksa permintaan.";
+    } else {
+      estimateLine="\nHarga satuan akan ditentukan Admin setelah Claim.";
+    }
+    const discountLine=category.pricing?.allow_discount_code
+      ? "\nKode diskon: **"+(discountCode||"Tidak ada")+"**"
+      : "";
+    const welcomeText=renderText(category.messages?.welcome||"{buyer}, tiket **{service}** (#{order_id}) berhasil dibuat.",{
+      buyer:"<@"+user.id+">",
+      service:serviceName,
+      order_id:id,
+      roblox_username:roblox
+    });
     await sendDiscord(env,"/channels/"+thread.id+"/messages",env.DISCORD_BOT_TOKEN,{
       method:"POST",
-      body:JSON.stringify({content:"<@"+user.id+"> tiket **#"+id+"** berhasil dibuat.\nUsername Roblox: **"+data.roblox_username+"**\n"+summary+"\nKode diskon: **"+(data.discount_code || "Tidak ada")+"**\n\nAdmin akan mengambil tiket melalui Claim Panel.",allowed_mentions:{parse:[]}})
+      body:JSON.stringify({
+        content:(welcomeText+"\n\n"+fieldLines.join("\n")+estimateLine+discountLine+"\n\nAdmin akan mengambil tiket melalui Claim Panel.").slice(0,1950),
+        allowed_mentions:{parse:[]}
+      })
     });
     await refreshClaimPanel(env);
     return {id,channel:thread.id};
@@ -226,25 +319,37 @@ async function createTicket(env, interaction, type, data) {
 }
 
 function priceQuoteLines(ticket,total,discountPercent,discountAmount) {
-  const detail=ticket.ticket_type==="robux"
-    ? "Produk: **Robux**\nJumlah Robux: **"+Number(ticket.robux_amount).toLocaleString("id-ID")+"**\nHarga per Robux: "+rupiah(ticket.unit_price_idr)
-    : "Produk: **Limited Item**\nNama Item: **"+ticket.item_name+"**\nJumlah: **"+Number(ticket.quantity)+"**\nHarga per item: "+rupiah(ticket.unit_price_idr);
-  return [
-    "**Penetapan Harga "+(ticket.ticket_type==="robux"?"Robux":"Limited Item")+" · #"+ticket.id+"**",
-    detail,
-    "Subtotal: "+rupiah(ticket.subtotal_idr),
-    "Kode diskon: "+(ticket.discount_code||"Tidak ada")+" ("+discountPercent+"%)",
-    "Diskon: -"+rupiah(discountAmount),
-    "Total bayar: **"+rupiah(total)+"**"
-  ];
+  const serviceLabel=ticket.service_name_snapshot||(ticket.ticket_type==="robux"?"Robux Visend":"Limited Item");
+  const mode=ticket.pricing_mode||"admin_per_unit";
+  let detail;
+  if(mode==="manual_fee") {
+    detail="Layanan: **"+serviceLabel+"**\nFee Rekber (Manual): **"+rupiah(ticket.unit_price_idr)+"**";
+  } else if(mode==="buyer_proposal" || mode==="admin_fixed") {
+    detail="Layanan: **"+serviceLabel+"**\nHarga ditetapkan: **"+rupiah(ticket.unit_price_idr)+"**";
+  } else if(ticket.ticket_type==="robux") {
+    detail="Layanan: **"+serviceLabel+"**\nJumlah Robux: **"+Number(ticket.robux_amount).toLocaleString("id-ID")+"**\nHarga per Robux: "+rupiah(ticket.unit_price_idr);
+  } else {
+    detail="Layanan: **"+serviceLabel+"**\nNama Item: **"+ticket.item_name+"**\nJumlah: **"+Number(ticket.quantity)+"**\nHarga per item: "+rupiah(ticket.unit_price_idr);
+  }
+  const lines=["**Penetapan Harga "+serviceLabel+" · #"+ticket.id+"**",detail,"Subtotal: "+rupiah(ticket.subtotal_idr)];
+  if(Number(discountPercent||0)>0 || ticket.discount_code) {
+    lines.push("Kode diskon: "+(ticket.discount_code||"Tidak ada")+" ("+discountPercent+"%)");
+    lines.push("Diskon: -"+rupiah(discountAmount));
+  }
+  lines.push("Total bayar: **"+rupiah(total)+"**");
+  return lines;
 }
 async function sendBuyerPriceConfirmation(env,ticket,total,discountPercent,discountAmount) {
   const lines=priceQuoteLines(ticket,total,discountPercent,discountAmount);
+  const buttons=[{type:2,style:3,label:"Konfirmasi Harga",custom_id:"storefront_confirm:"+ticket.id}];
+  if(["buyer_proposal","admin_fixed","manual_fee"].includes(ticket.pricing_mode)) {
+    buttons.push({type:2,style:4,label:"Tolak Penawaran",custom_id:"storefront_reject:"+ticket.id});
+  }
   await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
     method:"POST",
     body:JSON.stringify({
       content:"<@"+ticket.buyer_id+">\n"+lines.join("\n")+"\n\nPeriksa rincian harga. Tekan konfirmasi jika setuju.",
-      components:[{type:1,components:[{type:2,style:3,label:"Konfirmasi Harga",custom_id:"storefront_confirm:"+ticket.id}]}],
+      components:[{type:1,components:buttons}],
       allowed_mentions:{parse:[]}
     })
   });
@@ -347,9 +452,7 @@ async function updatePaymentMethodPanel(env,interaction,method,ticketId) {
 }
 
 async function restorePaymentMethodsPanel(env,interaction,ticket) {
-  const raw=await setting(env,"payment_methods_json","[]");
-  let methods=[];
-  try { methods=JSON.parse(raw); if(!Array.isArray(methods)) methods=[]; } catch {}
+  const methods=await listPaymentMethods(env,{enabledOnly:true});
   const intro=await setting(env,"payment_methods_intro","Silakan pilih metode pembayaran di bawah ini.");
   const after=await setting(env,"payment_after_text","Setelah membayar, kirim bukti pembayaran melalui tombol di bawah.");
   const ui=await getUiConfig(env);
@@ -371,9 +474,7 @@ async function showPaymentInstructions(env,interaction,ticket) {
   const ui=await getUiConfig(env);
   const intro=await setting(env,"payment_methods_intro","Silakan pilih metode pembayaran di bawah ini.");
   const after=await setting(env,"payment_after_text","Setelah membayar, kirim bukti pembayaran melalui tombol di bawah.");
-  const raw=await setting(env,"payment_methods_json","[]");
-  let methods=[];
-  try { methods=JSON.parse(raw); if(!Array.isArray(methods)) methods=[]; } catch {}
+  const methods=await listPaymentMethods(env,{enabledOnly:true});
   const storeImage=await setting(env,"payment_store_image","");
   const storeMatch=storeImage.match(/^data:(image\/(?:png|jpeg|webp));base64,/);
   const storeUrl=storeMatch
@@ -481,13 +582,27 @@ async function closePanelPayload(env,ticket,decision) {
 
 async function notifyBuyerForReview(env, ticket) {
   const ui=await getUiConfig(env);
+  const payload={
+    content:"<@"+ticket.buyer_id+">\n**"+renderText(ui.texts.rating_title,{order_id:ticket.id})+"**\n"+renderText(ui.texts.rating_label,{user:ticket.buyer_name,order_id:ticket.id}),
+    components:ratingComponents(ticket.id,ui),
+    allowed_mentions:{parse:[]}
+  };
+  const viaDm=(await setting(env,"ticket_rating_via_dm","1"))!=="0";
+  if(viaDm) {
+    try {
+      const dm=await sendDiscord(env,"/users/@me/channels",env.DISCORD_BOT_TOKEN,{
+        method:"POST",body:JSON.stringify({recipient_id:ticket.buyer_id})
+      });
+      await sendDiscord(env,"/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{
+        method:"POST",body:JSON.stringify(payload)
+      });
+      return;
+    } catch(error) {
+      console.warn("DM rating failed, falling back to thread:",error?.message||error);
+    }
+  }
   await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
-    method:"POST",
-    body:JSON.stringify({
-      content:"<@"+ticket.buyer_id+">\n**"+renderText(ui.texts.rating_title,{order_id:ticket.id})+"**\n"+renderText(ui.texts.rating_label,{user:ticket.buyer_name,order_id:ticket.id}),
-      components:ratingComponents(ticket.id,ui),
-      allowed_mentions:{parse:[]}
-    })
+    method:"POST",body:JSON.stringify(payload)
   });
 }
 
@@ -495,16 +610,16 @@ export async function syncStorefrontMenu(env) {
   const channel=await setting(env,"ticket_channel_id");
   if (!/^[0-9]{15,22}$/.test(channel)) throw new Error("Ticket Channel ID belum dikonfigurasi.");
   const title=await setting(env,"storefront_menu_title","Pilih layanan yang ingin dibeli");
-  const description=await setting(env,"storefront_menu_description","Pilih layanan Robux atau Limited Item.");
+  const description=await setting(env,"storefront_menu_description","Pilih layanan di bawah ini untuk membuat tiket pesanan.");
   const banner=await setting(env,"storefront_menu_banner","");
   const old=await setting(env,"storefront_menu_message_id","");
+  const categories=await listCategories(env,{enabledOnly:true});
+  const buttonRows=buildMainMenuButtonRows(categories);
   const components=[];
   if (banner.toLowerCase().startsWith("https://")) components.push({type:12,items:[{media:{url:banner},description:"Store banner"}]});
   components.push({type:10,content:("## "+title+"\n"+description).slice(0,4000)});
-  components.push({type:1,components:[
-    {type:2,style:1,label:"Robux",custom_id:"storefront_buy_robux"},
-    {type:2,style:2,label:"Limited Item",custom_id:"storefront_buy_limited"}
-  ]});
+  if(buttonRows.length) components.push(...buttonRows);
+  else components.push({type:10,content:"Belum ada layanan aktif saat ini."});
   const payload={flags:32768,allowed_mentions:{parse:[]},components:[{type:17,accent_color:0x5865F2,components}]};
   let message;
   if (old) {
@@ -534,57 +649,111 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     }
   }
 
-  if (type===3 && (customId==="storefront_buy_robux" || customId==="storefront_buy_limited")) {
+  const isMenuClick = type===3 && (customId==="storefront_buy_robux" || customId==="storefront_buy_limited" || customId.startsWith("storefront_svc:"));
+  if (isMenuClick) {
     const enabled=await setting(env,"main_menu_enabled","1");
     if(enabled==="0") {
       const ui=await getUiConfig(env);
       const notice=String(ui.texts.main_menu_disabled_notice||"Free usage ran out. Get Premium for more usage.").slice(0,1900);
       return reply(notice);
     }
+    const targetSlug=customId==="storefront_buy_robux"
+      ? "robux_visend"
+      : customId==="storefront_buy_limited"
+        ? "limited_item"
+        : customId.slice("storefront_svc:".length);
+    const category=await getCategoryBySlug(env,targetSlug);
+    if(!category || Number(category.enabled)===0) {
+      return reply("Layanan ini sedang dinonaktifkan dan tidak menerima pesanan baru.");
+    }
+    const {rows}=buildModalRowsForStep(category.fields,1);
+    if(!rows.length) {
+      return reply("Formulir untuk layanan **"+category.name+"** belum dikonfigurasi. Hubungi Admin.");
+    }
+    return Response.json({
+      type:9,
+      data:{
+        custom_id:"storefront_svc_modal:"+category.slug+":1",
+        title:("Pesan "+category.name).slice(0,45),
+        components:rows
+      }
+    });
   }
 
-  if (type===3 && customId==="storefront_buy_robux") {
-    return modal("storefront_robux_modal","Pembelian Robux",[
-      {id:"roblox_username",label:"Username Roblox",min:3,max:20},
-      {id:"robux_amount",label:"Jumlah Robux",min:1,max:9,placeholder:"Contoh: 1000"},
-      {id:"discount_code",label:"Kode diskon (opsional)",required:false,max:32}
-    ]);
+  if (type===3 && customId.startsWith("storefront_form_next:")) {
+    const draftId=customId.slice("storefront_form_next:".length);
+    const draft=await env.DB.prepare("SELECT * FROM ticket_form_drafts WHERE id=? AND buyer_id=?").bind(draftId,userId).first().catch(()=>null);
+    if(!draft) return reply("Draft formulir tidak ditemukan atau sudah kedaluwarsa.");
+    const category=await getCategoryBySlug(env,draft.category_slug);
+    if(!category || Number(category.enabled)===0) return reply("Layanan ini sedang dinonaktifkan.");
+    const nextStep=Number(draft.step||1)+1;
+    const {rows}=buildModalRowsForStep(category.fields,nextStep);
+    if(!rows.length) return reply("Tidak ada field tambahan untuk diisi.");
+    return Response.json({
+      type:9,
+      data:{
+        custom_id:"storefront_svc_modal:"+category.slug+":"+nextStep+":"+draftId,
+        title:("Lanjut "+category.name).slice(0,45),
+        components:rows
+      }
+    });
   }
 
-  if (type===3 && customId==="storefront_buy_limited") {
-    return modal("storefront_limited_modal","Pembelian Limited Item",[
-      {id:"roblox_username",label:"Username Roblox",min:3,max:20},
-      {id:"item_name",label:"Nama Limited Item",min:2,max:100},
-      {id:"quantity",label:"Jumlah",min:1,max:4,placeholder:"1"},
-      {id:"discount_code",label:"Kode diskon (opsional)",required:false,max:32}
-    ]);
-  }
-
-  if (type===5 && (customId==="storefront_robux_modal" || customId==="storefront_limited_modal")) {
-    const roblox=getValue(interaction,"roblox_username");
-    const code=getValue(interaction,"discount_code");
-    if (!/^[A-Za-z0-9_]{3,20}$/.test(roblox)) return reply("Username Roblox tidak valid. Gunakan 3-20 karakter huruf, angka, atau underscore.");
-    const check=await coupon(env,code);
-    if (!check.ok) return reply(check.error);
-
-    let data;
-    let ticketType;
-    if (customId==="storefront_robux_modal") {
-      const amount=Number(getValue(interaction,"robux_amount"));
-      if (!Number.isSafeInteger(amount) || amount<1 || amount>100000000) return reply("Jumlah Robux harus bilangan bulat 1 sampai 100.000.000.");
-      data={roblox_username:roblox,robux_amount:amount,discount_code:check.code};
-      ticketType="robux";
+  const isLegacyModal = type===5 && (customId==="storefront_robux_modal" || customId==="storefront_limited_modal");
+  const isDynamicModal = type===5 && customId.startsWith("storefront_svc_modal:");
+  if (isLegacyModal || isDynamicModal) {
+    let targetSlug, step=1, draftId="";
+    if(isLegacyModal) {
+      targetSlug=customId==="storefront_robux_modal"?"robux_visend":"limited_item";
     } else {
-      const itemName=getValue(interaction,"item_name");
-      const quantity=Number(getValue(interaction,"quantity") || 1);
-      if (itemName.length<2 || itemName.length>100) return reply("Nama Limited Item wajib diisi, maksimal 100 karakter.");
-      if (!Number.isSafeInteger(quantity) || quantity<1 || quantity>1000) return reply("Jumlah item harus bilangan bulat 1 sampai 1.000.");
-      data={roblox_username:roblox,item_name:itemName,quantity,discount_code:check.code};
-      ticketType="limited_item";
+      const parts=customId.split(":");
+      targetSlug=parts[1]||"";
+      step=Number(parts[2]||1);
+      draftId=parts[3]||"";
+    }
+    const category=await getCategoryBySlug(env,targetSlug);
+    if(!category || Number(category.enabled)===0) return reply("Layanan ini sedang dinonaktifkan dan tidak menerima pesanan baru.");
+
+    let accumulated={};
+    if(draftId) {
+      const draft=await env.DB.prepare("SELECT answers_json FROM ticket_form_drafts WHERE id=? AND buyer_id=?").bind(draftId,userId).first().catch(()=>null);
+      if(draft?.answers_json) { try { accumulated=JSON.parse(draft.answers_json)||{}; } catch {} }
+    }
+    const {fieldsInStep,hasMore}=buildModalRowsForStep(category.fields,step);
+    const stepRaw={};
+    for(const f of fieldsInStep) stepRaw[f.field_key]=getValue(interaction,f.field_key);
+    const validated=validateFieldAnswers(fieldsInStep,stepRaw,category.pricing||{});
+    if(!validated.ok) return reply("Input tidak valid:\n• "+validated.errors.join("\n• "));
+    const merged={...accumulated,...validated.cleaned};
+
+    if(hasMore) {
+      const nextDraftId=draftId||crypto.randomUUID().replaceAll("-","").slice(0,16);
+      const expiresAt=Math.floor(Date.now()/1000)+900;
+      await env.DB.prepare(
+        "INSERT INTO ticket_form_drafts(id,buyer_id,category_slug,answers_json,step,expires_at) VALUES(?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET answers_json=excluded.answers_json,step=excluded.step,expires_at=excluded.expires_at"
+      ).bind(nextDraftId,userId,category.slug,JSON.stringify(merged),step,expiresAt).run();
+      return Response.json({
+        type:4,
+        data:{
+          content:"Langkah "+step+" tersimpan untuk **"+category.name+"**. Tekan tombol di bawah untuk melanjutkan sisa formulir.",
+          flags:64,
+          components:[{type:1,components:[{type:2,style:1,label:"Lanjut Formulir",custom_id:"storefront_form_next:"+nextDraftId}]}],
+          allowed_mentions:{parse:[]}
+        }
+      });
     }
 
+    if(draftId) {
+      await env.DB.prepare("DELETE FROM ticket_form_drafts WHERE id=?").bind(draftId).run().catch(()=>{});
+    }
+
+    const code=category.pricing?.allow_discount_code ? String(merged.discount_code||"") : "";
+    const check=await coupon(env,code);
+    if (!check.ok) return reply(check.error);
+    merged.discount_code=check.code;
+
     ctx.waitUntil(
-      createTicket(env,interaction,ticketType,data)
+      createTicket(env,interaction,category,merged,check)
         .then(ticket=>followup(env,interaction,{content:"Tiket berhasil dibuat: <#"+ticket.channel+">. ID #"+ticket.id}))
         .catch(error=>{
           console.error("Storefront ticket creation failed",error);
@@ -629,21 +798,52 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
         await refreshClaimPanel(env).catch(error=>console.error("Claim panel refresh failed",error));
 
         const ui=await getUiConfig(env);
+        const snapshot=await getTicketSnapshot(env,id);
+        const serviceLabel=ticket.service_name_snapshot||snapshot?.name||(ticket.ticket_type==="robux"?"Robux Visend":"Limited Item");
+        const claimTemplate=snapshot?.messages?.claim_notice||ui.texts.welcome_thread_body;
         await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
           method:"POST",
           body:JSON.stringify({
-            content:renderText(ui.texts.welcome_thread_body,{
+            content:renderText(claimTemplate,{
               buyer:"<@"+ticket.buyer_id+">",
               admin:"<@"+userId+">",
               order_id:id,
-              service:ticket.ticket_type==="robux"?"Robux":"Limited Item",
+              service:serviceLabel,
               roblox_username:ticket.roblox_username
             }),
             allowed_mentions:{parse:[]}
           })
         });
+        await logTicketActivity(env,id,userId,"admin","ticket_claimed",{service_slug:ticket.service_slug||""});
 
-        const adminPanel=await createAdminTicketPanel(env,{...ticket,claimed_by:userId},interaction);
+        // Auto-quote for auto_per_unit services (e.g. Robux Visend) using immutable snapshot rate
+        const effectiveMode=snapshot?.pricing_mode||ticket.pricing_mode||"admin_per_unit";
+        const autoRate=Number(snapshot?.pricing?.default_unit_price_idr||0);
+        const autoQuoteEnabled=Boolean(snapshot?.ticket_rules?.auto_quote_on_claim!==false);
+        if(effectiveMode==="auto_per_unit" && autoQuoteEnabled && autoRate>0) {
+          const calc=calculateServicePrice({
+            pricingMode:"auto_per_unit",
+            unitPriceIdr:autoRate,
+            quantity:Number(ticket.robux_amount||ticket.quantity||1),
+            discountPercent:check.percent,
+            allowDiscountCode:Boolean(snapshot?.pricing?.allow_discount_code ?? true)
+          });
+          if(calc.ok) {
+            await env.DB.prepare(
+              "UPDATE storefront_tickets SET unit_price_idr=?,subtotal_idr=?,code_discount_percent=?,code_discount_idr=?,total_idr=?,status='awaiting_buyer_confirmation',updated_at=CURRENT_TIMESTAMP WHERE id=? AND claimed_by=?"
+            ).bind(calc.unit_price_idr,calc.subtotal_idr,calc.discount_percent,calc.discount_idr,calc.total_idr,id,userId).run();
+            const quotedTicket={...ticket,claimed_by:userId,unit_price_idr:calc.unit_price_idr,subtotal_idr:calc.subtotal_idr,total_idr:calc.total_idr,pricing_mode:effectiveMode,service_name_snapshot:serviceLabel};
+            await logPriceOffer(env,{
+              ticketId:id,actorId:userId,actorRole:"system",action:"auto_quote",
+              unitPriceIdr:calc.unit_price_idr,quantity:calc.quantity,subtotalIdr:calc.subtotal_idr,
+              discountPercent:calc.discount_percent,discountIdr:calc.discount_idr,totalIdr:calc.total_idr,
+              note:"Harga otomatis dari snapshot layanan",status:"pending"
+            });
+            await sendBuyerPriceConfirmation(env,quotedTicket,calc.total_idr,calc.discount_percent,calc.discount_idr).catch(error=>console.error("Auto-quote confirmation failed",error));
+          }
+        }
+
+        const adminPanel=await createAdminTicketPanel(env,{...ticket,claimed_by:userId,service_name_snapshot:serviceLabel,pricing_mode:effectiveMode},interaction);
         await followup(env,interaction,{
           content:"Tiket #"+id+" berhasil di-Claim. Panel Admin tersedia di private thread pada Admin Claim Channel: <#"+adminPanel.thread.id+">.",
           flags:64,allowed_mentions:{parse:[]}
@@ -666,14 +866,62 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     return Response.json({type:5,data:{flags:64}});
   }
 
+  if (type===3 && customId.startsWith("storefront_accept_proposal:")) {
+    const id=customId.slice("storefront_accept_proposal:".length);
+    if (!await isAdmin(env,userId)) return reply("Akses ditolak. Hanya Admin terdaftar yang dapat menyetujui pengajuan.");
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND claimed_by=? AND status='awaiting_price'").bind(id,userId).first();
+    if (!ticket) return reply("Tiket tidak ditemukan atau bukan hasil Claim kamu.");
+    const proposed=Number(ticket.proposed_price_idr||0);
+    if (!Number.isSafeInteger(proposed) || proposed<1) return reply("Tidak ada pengajuan harga valid dari Buyer.");
+    const update=await env.DB.prepare(
+      "UPDATE storefront_tickets SET unit_price_idr=?,subtotal_idr=?,code_discount_percent=0,code_discount_idr=0,total_idr=?,status='awaiting_buyer_confirmation',updated_at=CURRENT_TIMESTAMP WHERE id=? AND claimed_by=? AND status='awaiting_price'"
+    ).bind(proposed,proposed,proposed,id,userId).run();
+    if(Number(update.meta?.changes||0)!==1) return reply("Status tiket sudah berubah.");
+    await logPriceOffer(env,{
+      ticketId:id,actorId:userId,actorRole:"admin",action:"accept",
+      unitPriceIdr:proposed,quantity:1,subtotalIdr:proposed,totalIdr:proposed,
+      note:"Admin menerima harga pengajuan Buyer",status:"accepted"
+    });
+    await logTicketActivity(env,id,userId,"admin","proposal_accepted",{price_idr:proposed});
+    const updatedTicket={...ticket,unit_price_idr:proposed,subtotal_idr:proposed,total_idr:proposed};
+    await sendBuyerPriceConfirmation(env,updatedTicket,proposed,0,0);
+    return reply("Pengajuan harga **"+rupiah(proposed)+"** diterima dan dikirim ke Buyer untuk konfirmasi akhir.");
+  }
+
   if (type===3 && customId.startsWith("storefront_set_price:")) {
     const id=customId.slice("storefront_set_price:".length);
     if (!await isAdmin(env,userId)) return reply("Akses ditolak. Hanya Admin terdaftar yang dapat menentukan harga.");
-    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND claimed_by=? AND status='awaiting_price'").bind(id,userId).first();
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND claimed_by=? AND status IN ('awaiting_price','awaiting_buyer_confirmation')").bind(id,userId).first();
     if (!ticket) return reply("Tiket tidak ditemukan atau bukan hasil Claim kamu.");
+    const mode=ticket.pricing_mode||"admin_per_unit";
     const isRobux=ticket.ticket_type==="robux";
-    return modal("storefront_price_modal:"+id,isRobux?"Tetapkan Harga Robux":"Tetapkan Harga Limited Item",[
-      {id:"unit_price",label:isRobux?"Harga per 1 Robux (Rupiah)":"Harga per item (Rupiah)",min:1,max:12,placeholder:isRobux?"Contoh: 13":"Contoh: 150000"}
+    let title="Tetapkan Harga";
+    let label="Harga satuan (Rupiah)";
+    let placeholder="Contoh: 150000";
+    if(mode==="manual_fee") {
+      title="Tetapkan Fee Rekber MM";
+      label="Fee Rekber Manual (Rupiah)";
+      placeholder="Contoh: 10000";
+    } else if(mode==="buyer_proposal") {
+      title="Counteroffer Harga Gamepass";
+      label="Harga Counteroffer (Rupiah)";
+      placeholder=ticket.proposed_price_idr?"Pengajuan Buyer: "+ticket.proposed_price_idr:"Contoh: 50000";
+    } else if(mode==="admin_fixed") {
+      title="Tetapkan Harga Layanan";
+      label="Harga Total (Rupiah)";
+      placeholder="Contoh: 75000";
+    } else if(isRobux) {
+      title="Tetapkan Harga Robux";
+      label="Harga per 1 Robux (Rupiah)";
+      placeholder="Contoh: 13";
+    } else {
+      title="Tetapkan Harga Limited Item";
+      label="Harga per item (Rupiah)";
+      placeholder="Contoh: 150000";
+    }
+    return modal("storefront_price_modal:"+id,title.slice(0,45),[
+      {id:"unit_price",label:label.slice(0,45),min:1,max:12,placeholder:placeholder.slice(0,100)},
+      {id:"price_note",label:"Catatan harga (opsional)",required:false,max:200,placeholder:"Alasan atau keterangan tambahan..."}
     ]);
   }
 
@@ -681,33 +929,72 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     const id=customId.slice("storefront_price_modal:".length);
     if (!await isAdmin(env,userId)) return reply("Akses ditolak.");
     const price=Number(getValue(interaction,"unit_price"));
-    if (!Number.isSafeInteger(price) || price<1 || price>100000000000) return reply("Harga satuan harus bilangan bulat positif.");
-    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND claimed_by=? AND status='awaiting_price'").bind(id,userId).first();
+    const priceNote=getValue(interaction,"price_note").slice(0,200);
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND claimed_by=? AND status IN ('awaiting_price','awaiting_buyer_confirmation')").bind(id,userId).first();
     if (!ticket) return reply("Tiket tidak valid atau sudah diproses.");
-    const check=await coupon(env,ticket.discount_code);
+    const snapshot=await getTicketSnapshot(env,id);
+    const mode=snapshot?.pricing_mode||ticket.pricing_mode||"admin_per_unit";
+    const minPrice=mode==="manual_fee"?0:Number(snapshot?.pricing?.min_price_idr||1);
+    if (!Number.isSafeInteger(price) || price<minPrice || price>100000000000) return reply("Harga tidak valid (minimal "+rupiah(minPrice)+").");
+    const allowDiscount=Boolean(snapshot?.pricing?.allow_discount_code ?? (ticket.ticket_type==="robux" && ticket.service_slug==="robux_visend" || ticket.service_slug==="limited_item"));
+    const check=allowDiscount ? await coupon(env,ticket.discount_code) : {ok:true,code:"",percent:0,id:null};
     if (!check.ok) return reply(check.error+" Minta pembeli membuat tiket baru tanpa kode tersebut.");
-    const billableQuantity=ticket.ticket_type==="robux"?Number(ticket.robux_amount):Number(ticket.quantity);
-    const subtotal=price*billableQuantity;
-    if (!Number.isSafeInteger(subtotal) || subtotal<1) return reply("Total harga pesanan terlalu besar atau tidak valid.");
-    const discount=Math.round(subtotal*check.percent/100);
-    const total=subtotal-discount;
+    const billableQuantity=["admin_fixed","manual_fee","buyer_proposal"].includes(mode)
+      ? 1
+      : (ticket.ticket_type==="robux"?Number(ticket.robux_amount):Number(ticket.quantity));
+    const calc=calculateServicePrice({
+      pricingMode:mode,
+      unitPriceIdr:price,
+      quantity:billableQuantity,
+      discountPercent:check.percent,
+      allowDiscountCode:allowDiscount
+    });
+    if (!calc.ok || calc.total_idr<0) return reply("Total harga pesanan terlalu besar atau tidak valid.");
     const update=await env.DB.prepare(
-      "UPDATE storefront_tickets SET unit_price_idr=?,subtotal_idr=?,code_discount_percent=?,code_discount_idr=?,total_idr=?,status='awaiting_buyer_confirmation',updated_at=CURRENT_TIMESTAMP WHERE id=? AND claimed_by=? AND status='awaiting_price'"
-    ).bind(price,subtotal,check.percent,discount,total,id,userId).run();
+      "UPDATE storefront_tickets SET unit_price_idr=?,subtotal_idr=?,code_discount_percent=?,code_discount_idr=?,total_idr=?,counteroffer_price_idr=CASE WHEN ?='buyer_proposal' THEN ? ELSE counteroffer_price_idr END,fee_idr=CASE WHEN ?='manual_fee' THEN ? ELSE fee_idr END,status='awaiting_buyer_confirmation',updated_at=CURRENT_TIMESTAMP WHERE id=? AND claimed_by=? AND status IN ('awaiting_price','awaiting_buyer_confirmation')"
+    ).bind(calc.unit_price_idr,calc.subtotal_idr,calc.discount_percent,calc.discount_idr,calc.total_idr,mode,price,mode,price,id,userId).run();
     if (Number(update.meta?.changes || 0)!==1) return reply("Harga gagal disimpan. Tiket mungkin sudah diproses.");
-    const updatedTicket={...ticket,unit_price_idr:price,subtotal_idr:subtotal};
+    await logPriceOffer(env,{
+      ticketId:id,actorId:userId,actorRole:"admin",
+      action:mode==="buyer_proposal"?"counteroffer":"offer",
+      unitPriceIdr:calc.unit_price_idr,quantity:calc.quantity,subtotalIdr:calc.subtotal_idr,
+      discountPercent:calc.discount_percent,discountIdr:calc.discount_idr,totalIdr:calc.total_idr,
+      note:priceNote,status:"pending"
+    });
+    await logTicketActivity(env,id,userId,"admin","price_set",{pricing_mode:mode,total_idr:calc.total_idr,note:priceNote});
+    const updatedTicket={...ticket,unit_price_idr:calc.unit_price_idr,subtotal_idr:calc.subtotal_idr,total_idr:calc.total_idr,pricing_mode:mode};
     try {
-      await sendBuyerPriceConfirmation(env,updatedTicket,total,check.percent,discount);
+      await sendBuyerPriceConfirmation(env,updatedTicket,calc.total_idr,calc.discount_percent,calc.discount_idr);
     } catch(error) {
       console.error("Thread price confirmation failed",error);
       await env.DB.prepare("UPDATE storefront_tickets SET status='awaiting_price',updated_at=CURRENT_TIMESTAMP WHERE id=? AND claimed_by=? AND status='awaiting_buyer_confirmation'").bind(id,userId).run();
       return reply("Harga tersimpan, tetapi pesan konfirmasi gagal dikirim ke thread. Coba tetapkan harga lagi.");
     }
     return Response.json({type:4,data:{
-      content:"**Penetapan harga berhasil disimpan.**\nAdmin penanggung jawab: <@"+userId+">\nTicket ID: #"+id+"\n"+priceQuoteLines(updatedTicket,total,check.percent,discount).join("\n")+"\n\nRincian harga sudah dikirim ke thread tiket. Panel ini hanya terlihat oleh Admin yang melakukan Claim.",
+      content:"**Penetapan harga berhasil disimpan.**\nAdmin penanggung jawab: <@"+userId+">\nTicket ID: #"+id+"\n"+priceQuoteLines(updatedTicket,calc.total_idr,calc.discount_percent,calc.discount_idr).join("\n")+(priceNote?"\nCatatan: "+priceNote:"")+"\n\nRincian harga sudah dikirim ke thread tiket. Panel ini hanya terlihat oleh Admin yang melakukan Claim.",
       flags:64,
       allowed_mentions:{parse:[]}
     }});
+  }
+
+  if (type===3 && customId.startsWith("storefront_reject:")) {
+    const id=customId.slice("storefront_reject:".length);
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='awaiting_buyer_confirmation'").bind(id,userId).first();
+    if (!ticket) return reply("Tiket tidak ditemukan atau bukan milikmu.");
+    await env.DB.prepare("UPDATE storefront_tickets SET status='awaiting_price',updated_at=CURRENT_TIMESTAMP WHERE id=? AND buyer_id=? AND status='awaiting_buyer_confirmation'").bind(id,userId).run();
+    await logPriceOffer(env,{
+      ticketId:id,actorId:userId,actorRole:"buyer",action:"reject",
+      unitPriceIdr:ticket.unit_price_idr,quantity:ticket.quantity,subtotalIdr:ticket.subtotal_idr,totalIdr:ticket.total_idr,
+      note:"Buyer menolak penawaran harga",status:"rejected"
+    });
+    await logTicketActivity(env,id,userId,"buyer","price_rejected",{});
+    if(interaction.message?.id && interaction.channel_id) {
+      await sendDiscord(env,"/channels/"+interaction.channel_id+"/messages/"+interaction.message.id,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify({components:[]})}).catch(()=>{});
+    }
+    await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
+      method:"POST",body:JSON.stringify({content:"<@"+userId+"> menolak penawaran harga **"+rupiah(ticket.total_idr)+"**. Admin dapat memberikan penawaran baru atau menutup tiket.",allowed_mentions:{parse:[]}})
+    }).catch(()=>{});
+    return reply("Penawaran ditolak. Admin telah diberi tahu di thread tiket.");
   }
 
   if (type===3 && customId.startsWith("storefront_confirm:")) {
@@ -716,6 +1003,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     if (!ticket) return reply("Tiket tidak ditemukan atau bukan milikmu.");
     const consumed=await consumeCouponAndConfirm(env,ticket);
     if (!consumed.ok) return reply(consumed.error);
+    await logTicketActivity(env,id,userId,"buyer","price_confirmed",{total_idr:ticket.total_idr});
     const paymentTicket={...ticket,status:"pending_payment"};
     try {
       await showPaymentInstructions(env,{...interaction,channel_id:ticket.ticket_channel_id},paymentTicket);
@@ -742,11 +1030,9 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     const id=parts[2];
     const ticket=await env.DB.prepare("SELECT id FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='pending_payment'").bind(id,userId).first();
     if (!ticket) return reply("Metode pembayaran hanya dapat dibuka oleh pemilik tiket.");
-    const raw=await setting(env,"payment_methods_json","[]");
-    let methods=[];
-    try { methods=JSON.parse(raw); if (!Array.isArray(methods)) methods=[]; } catch {}
+    const methods=await listPaymentMethods(env,{enabledOnly:true});
     const method=methods.find(item=>String(item.id)===methodId);
-    if (!method) return reply("Metode pembayaran tidak tersedia.");
+    if (!method) return reply("Metode pembayaran tidak tersedia atau sedang dinonaktifkan.");
     if(!interaction.message?.id) return reply("Panel pembayaran tidak ditemukan. Muat ulang pesan pembayaran.");
     ctx.waitUntil(updatePaymentMethodPanel(env,interaction,method,id).catch(error=>console.error("Payment method panel update failed",error)));
     return Response.json({type:6});
@@ -884,29 +1170,26 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
   if (type===3 && customId.startsWith("storefront_close:")) {
     const id=customId.slice("storefront_close:".length);
     if(!await isAdmin(env,userId) && !await isOwner(env,userId)) return reply("Hanya Admin atau Owner yang dapat menutup tiket.");
-    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=?").bind(id).first();
+    const ticket=await env.DB.prepare("SELECT id,status FROM storefront_tickets WHERE id=?").bind(id).first();
     if(!ticket) return reply("Tiket tidak ditemukan.");
-    if(!["completed","cancelled"].includes(ticket.status)) {
-      const closed=await env.DB.prepare("UPDATE storefront_tickets SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status NOT IN ('completed','cancelled')").bind(id).run();
-      if(Number(closed.meta?.changes||0)!==1) return reply("Status tiket berubah. Coba ulangi.");
+    const requireConfirm=(await setting(env,"ticket_close_require_confirm","1"))!=="0";
+    if(requireConfirm) {
+      return Response.json({type:4,data:{
+        content:"Konfirmasi penutupan tiket **#"+id+"**?\nBuyer Thread dan Admin Thread akan **dihapus permanen**. Histori transaksi tetap tersimpan di database.",
+        flags:64,
+        components:[{type:1,components:[
+          {type:2,style:4,label:"Ya, Tutup & Hapus Thread",custom_id:"storefront_close_confirm:"+id}
+        ]}],
+        allowed_mentions:{parse:[]}
+      }});
     }
-    const channelId=ticket.ticket_channel_id;
-    ctx.waitUntil((async()=>{
-      try {
-        await sendDiscord(env,"/channels/"+channelId,env.DISCORD_BOT_TOKEN,{method:"DELETE"});
-        const adminPanelThread=await setting(env,"admin_ticket_panel_thread:"+id,"");
-        if(adminPanelThread) await sendDiscord(env,"/channels/"+adminPanelThread,env.DISCORD_BOT_TOKEN,{method:"DELETE"}).catch(error=>console.error("Admin panel thread cleanup failed",error));
-        await env.DB.batch([
-          env.DB.prepare("DELETE FROM settings WHERE key=?").bind("admin_ticket_panel_thread:"+id),
-          env.DB.prepare("DELETE FROM settings WHERE key=?").bind("admin_ticket_panel_message:"+id)
-        ]);
-        await followup(env,interaction,{content:"Tiket #"+id+" berhasil ditutup. Thread pembeli dan private thread panel Admin telah dihapus."});
-      } catch(error) {
-        console.error("Storefront thread deletion failed",error);
-        await followup(env,interaction,{content:"Status tiket sudah ditutup, tetapi thread gagal dihapus. Periksa izin Manage Threads bot. Detail: "+String(error.message||"Discord API error").slice(0,180)});
-      }
-    })());
-    return Response.json({type:5,data:{flags:64}});
+    return executeCloseTicket(env,interaction,ctx,id,userId);
+  }
+
+  if (type===3 && customId.startsWith("storefront_close_confirm:")) {
+    const id=customId.slice("storefront_close_confirm:".length);
+    if(!await isAdmin(env,userId) && !await isOwner(env,userId)) return reply("Hanya Admin atau Owner yang dapat menutup tiket.");
+    return executeCloseTicket(env,interaction,ctx,id,userId);
   }
 
   if (type===3 && customId.startsWith("storefront_review:")) {
@@ -955,6 +1238,33 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
   }
 
   return null;
+}
+
+async function executeCloseTicket(env, interaction, ctx, id, userId) {
+  const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=?").bind(id).first();
+  if(!ticket) return reply("Tiket tidak ditemukan.");
+  if(!["completed","cancelled"].includes(ticket.status)) {
+    const closed=await env.DB.prepare("UPDATE storefront_tickets SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status NOT IN ('completed','cancelled')").bind(id).run();
+    if(Number(closed.meta?.changes||0)!==1) return reply("Status tiket berubah. Coba ulangi.");
+  }
+  await logTicketActivity(env,id,userId,"admin","ticket_closed",{previous_status:ticket.status});
+  const channelId=ticket.ticket_channel_id;
+  ctx.waitUntil((async()=>{
+    try {
+      await sendDiscord(env,"/channels/"+channelId,env.DISCORD_BOT_TOKEN,{method:"DELETE"});
+      const adminPanelThread=await setting(env,"admin_ticket_panel_thread:"+id,"");
+      if(adminPanelThread) await sendDiscord(env,"/channels/"+adminPanelThread,env.DISCORD_BOT_TOKEN,{method:"DELETE"}).catch(error=>console.error("Admin panel thread cleanup failed",error));
+      await env.DB.batch([
+        env.DB.prepare("DELETE FROM settings WHERE key=?").bind("admin_ticket_panel_thread:"+id),
+        env.DB.prepare("DELETE FROM settings WHERE key=?").bind("admin_ticket_panel_message:"+id)
+      ]);
+      await followup(env,interaction,{content:"Tiket #"+id+" berhasil ditutup. Thread pembeli dan private thread panel Admin telah dihapus."});
+    } catch(error) {
+      console.error("Storefront thread deletion failed",error);
+      await followup(env,interaction,{content:"Status tiket sudah ditutup, tetapi thread gagal dihapus. Periksa izin Manage Threads bot. Detail: "+String(error.message||"Discord API error").slice(0,180)});
+    }
+  })());
+  return Response.json({type:5,data:{flags:64}});
 }
 
 async function followup(env, interaction, payload) {

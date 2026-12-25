@@ -1,7 +1,11 @@
 export const BUTTON_DEFINITIONS = [
-  ["menu_robux","Robux","storefront_buy_robux"],["menu_limited","Limited Item","storefront_buy_limited"],
+  ["menu_robux","Robux Visend","storefront_buy_robux"],["menu_robux_vilog","Robux Vilog","storefront_svc:robux_vilog"],
+  ["menu_robux_komu","Robux Komu","storefront_svc:robux_komu"],["menu_limited","Limited Item","storefront_buy_limited"],
+  ["menu_open_gig_gamepass","Open Gig Gamepass","storefront_svc:open_gig_gamepass"],["menu_jasa_ugc","Jasa UGC","storefront_svc:jasa_ugc"],
+  ["menu_fee_rekber_mm","Fee Rekber MM","storefront_svc:fee_rekber_mm"],
   ["claim_button","Claim Tiket","storefront_claim:"],["set_price","Tetapkan Harga","storefront_set_price:"],
-  ["confirm_order","Konfirmasi Harga","storefront_confirm:"],["payment_method","Metode Pembayaran","storefront_payment:"],
+  ["confirm_order","Konfirmasi Harga","storefront_confirm:"],["reject_order","Tolak Penawaran","storefront_reject:"],
+  ["payment_method","Metode Pembayaran","storefront_payment:"],
   ["upload_proof","Kirim Bukti Pembayaran","storefront_proof:"],["owner_approve","Pembayaran Berhasil","storefront_paid:"],
   ["owner_reject","Pembayaran Gagal","storefront_failed:"],["review_open","Beri Rating","storefront_review:"],
   ["close_ticket","Close Tiket","storefront_close:"],["star_1","★ 1","storefront_rate:1:"],
@@ -54,14 +58,22 @@ export async function createButtonRenderer(env) {
   };
   const render=async button=>{
     if(!button||button.type!==2)return button;
-    const def=BUTTON_DEFINITIONS.find(x=>button.custom_id===x.match||button.custom_id?.startsWith(x.match));
-    if(!def)return button;
-    const cfg=config.buttons[def.key]||def;let label=def.key==="payment_method"?String(button.label??""):String(cfg.label??def.label),icon=String(cfg.icon??"");
+    const rawIcon=button._icon_raw;
+    const cleanButton={...button};delete cleanButton._icon_raw;
+    const def=BUTTON_DEFINITIONS.find(x=>cleanButton.custom_id===x.match||cleanButton.custom_id?.startsWith(x.match));
+    if(!def){
+      if(rawIcon){const emoji=await resolve(rawIcon);if(emoji)cleanButton.emoji=emoji;}
+      return cleanButton;
+    }
+    const cfg=config.buttons[def.key]||def;
+    const isDynamicMenu=cleanButton.custom_id?.startsWith("storefront_svc:")||cleanButton.custom_id==="storefront_buy_robux"||cleanButton.custom_id==="storefront_buy_limited";
+    let label=def.key==="payment_method"?String(cleanButton.label??""):isDynamicMenu?String(cleanButton.label??cfg.label??def.label):String(cfg.label??def.label);
+    let icon=String(rawIcon||cfg.icon||"");
     const token=label.match(/\{?\s*:[A-Za-z0-9_]+:\s*\}?|<a?:[A-Za-z0-9_]+:\d{17,20}>/);
     if(!icon&&token){icon=token[0];label=label.replace(token[0],"").trim();}
     const emoji=icon?await resolve(icon):null;
     const clean=label.slice(0,80);
-    const out={...button};if(clean)out.label=clean;else delete out.label;
+    const out={...cleanButton};if(clean)out.label=clean;else delete out.label;
     if(emoji)out.emoji=emoji;else if(icon)delete out.emoji;
     return out;
   };

@@ -1,4 +1,5 @@
-import { applyButtonConfig } from "./ui-config.js";
+import { applyButtonConfig, parseEmojiRef } from "./ui-config.js";
+import { listCategories, buildMainMenuButtonRows } from "./services-v2.js";
 
 const API = "https://discord.com/api/v10";
 
@@ -92,12 +93,18 @@ export async function upsertStorefrontMenu(env) {
   const color = /^[0-9a-fA-F]{6}$/.test(colorRaw) ? parseInt(colorRaw,16) : 0x5865F2;
   const embed = { title, description, color, footer:{text:"Roblox Store"} };
   if (banner.toLowerCase().startsWith("https://")) embed.image = {url:banner};
+  const categories = await listCategories(env, { enabledOnly: true });
+  const buttonRows = buildMainMenuButtonRows(categories).map(row => ({
+    ...row,
+    components: row.components.map(btn => {
+      const { _icon_raw, ...rest } = btn;
+      const emoji = _icon_raw ? parseEmojiRef(_icon_raw) : null;
+      return emoji && (emoji.id || emoji.name) ? { ...rest, emoji } : rest;
+    })
+  }));
   const payload = {
     embeds:[embed],
-    components:[{type:1,components:[
-      {type:2,style:1,label:"Robux",custom_id:"storefront_buy_robux",emoji:{name:"💎"}},
-      {type:2,style:2,label:"Limited Item",custom_id:"storefront_buy_limited",emoji:{name:"🎒"}}
-    ]}],
+    components: buttonRows.length ? buttonRows : [],
     allowed_mentions:{parse:[]}
   };
   const configuredPayload=await applyButtonConfig(env,payload);
