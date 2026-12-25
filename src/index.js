@@ -1,5 +1,5 @@
 import { verifyDiscordRequest, signSession, verifySessionCookie } from "./security.js";
-import { registerCommands, upsertDashboard, upsertStorefrontMenu } from "./discord.js";
+import { registerCommands, upsertDashboard, upsertStorefrontMenu, discordApi } from "./discord.js";
 import { buildDashboardEmbed, dashboardData, rupiah, syncMemberCount } from "./store.js";
 import { verifyUserPassword } from "./users.js";
 import { handlePurchaseInteraction, purchaseModalResponse } from "./purchases.js";
@@ -50,11 +50,69 @@ async function adminApi(request, env, url) {
   }
   const session = await adminAuth(request, env);
   if (!session) return json({ error:"Sesi admin tidak valid." }, 401);
-  const ownerOnly = ["/api/storefront/menu/publish","/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes","/api/storefront/menu/sync","/api/storefront/claim-panel/sync","/api/ui-config"];
+  const ownerOnly = ["/api/bot-chat/search","/api/bot-chat/send","/api/storefront/menu/publish","/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes","/api/storefront/menu/sync","/api/storefront/claim-panel/sync","/api/ui-config"];
   if (ownerOnly.some(path => url.pathname === path || url.pathname.startsWith(path + "/")) && !["owner","admin"].includes(session.role)) {
     return json({error:"Akses ditolak. Hanya owner/admin yang dapat mengubah konfigurasi ini."},403);
   }
 
+  if (url.pathname === "/api/bot-chat/search" && request.method === "POST") {
+    const body=await request.json().catch(()=>({}));
+    const query=String(body.query||"").trim();
+    if(!query || query.length>80) return json({error:"Masukkan User ID atau username dengan format valid."},400);
+    if(!env.DISCORD_BOT_TOKEN) return json({error:"DISCORD_BOT_TOKEN belum dikonfigurasi."},503);
+    try {
+      let users=[];
+      if(/^\d{15,22}$/.test(query)) {
+        users=[await discordApi("/users/"+query,env.DISCORD_BOT_TOKEN)];
+      } else {
+        if(query.length<2 || query.length>32 || !/^[A-Za-z0-9_.]+$/.test(query)) return json({error:"Username harus 2-32 karakter. Gunakan User ID untuk hasil yang lebih akurat."},400);
+        if(!env.DISCORD_GUILD_ID) return json({error:"DISCORD_GUILD_ID belum dikonfigurasi untuk pencarian username."},503);
+        const members=await discordApi("/guilds/"+env.DISCORD_GUILD_ID+"/members/search?query="+encodeURIComponent(query)+"&limit=10",env.DISCORD_BOT_TOKEN);
+        users=(members||[]).map(member=>({...member.user,member_nick:member.nick||""})).filter(user=>user?.id);
+      }
+      const results=users.slice(0,10).map(user=>({
+        id:String(user.id),username:String(user.username||"Unknown"),
+        display_name:String(user.global_name||user.member_nick||user.username||"Unknown"),
+        avatar:user.avatar ? "https://cdn.discordapp.com/avatars/"+user.id+"/"+user.avatar+".png?size=64" : ""
+      }));
+      return json({ok:true,users:results,message:results.length?"":"Tidak ada pengguna yang cocok."});
+    } catch(error) {
+      if(error.status===403) return json({error:"Bot tidak memiliki akses untuk mencari anggota server. Aktifkan Server Members Intent di Discord Developer Portal, atau cari menggunakan Discord User ID."},403);
+      if(error.status===404) return json({error:"Pengguna tidak ditemukan. Pastikan Discord User ID benar."},404);
+      if(error.status===400) return json({error:"Discord menolak pencarian. Periksa User ID atau username."},400);
+      console.error("Bot Chat user search failed",error);
+      return json({error:"Pencarian pengguna Discord gagal. Coba lagi."},502);
+    }
+  }
+  if (url.pathname === "/api/bot-chat/send" && request.method === "POST") {
+    const body=await request.json().catch(()=>({}));
+    const recipientId=String(body.recipient_id||"").trim();
+    const content=typeof body.content==="string"?body.content.trim():"";
+    if(!/^\d{15,22}$/.test(recipientId)) return json({error:"Discord User ID penerima tidak valid."},400);
+    if(!content || content.length>2000) return json({error:"Pesan wajib diisi dan maksimal 2.000 karakter."},400);
+    if(!env.DISCORD_BOT_TOKEN) return json({error:"DISCORD_BOT_TOKEN belum dikonfigurasi."},503);
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS bot_chat_logs (id INTEGER PRIMARY KEY AUTOINCREMENT, admin_username TEXT NOT NULL, recipient_id TEXT NOT NULL, recipient_username TEXT NOT NULL DEFAULT '', message_preview TEXT NOT NULL DEFAULT '', message_length INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL, error TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)").run();
+    const recent=await env.DB.prepare("SELECT COUNT(*) AS n FROM bot_chat_logs WHERE admin_username=? AND status='sent' AND datetime(created_at)>=datetime('now','-1 minute')").bind(session.username).first();
+    if(Number(recent?.n||0)>=5) return json({error:"Batas pengiriman tercapai. Maksimal 5 DM per menit untuk setiap admin."},429,{"Retry-After":"60"});
+    let recipient;
+    try {
+      recipient=await discordApi("/users/"+recipientId,env.DISCORD_BOT_TOKEN);
+    } catch(error) {
+      await env.DB.prepare("INSERT INTO bot_chat_logs(admin_username,recipient_id,message_preview,message_length,status,error) VALUES(?,?,?,?,'failed',?)").bind(session.username,recipientId,content.slice(0,240),content.length,String(error.message||"User lookup failed").slice(0,300)).run();
+      return json({error:error.status===404?"Pengguna Discord tidak ditemukan.":"Tidak dapat memverifikasi pengguna Discord. Coba lagi."},error.status===404?404:502);
+    }
+    try {
+      const dm=await discordApi("/users/@me/channels",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({recipient_id:recipientId})});
+      await discordApi("/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content,allowed_mentions:{parse:[]}})});
+      await env.DB.prepare("INSERT INTO bot_chat_logs(admin_username,recipient_id,recipient_username,message_preview,message_length,status,error) VALUES(?,?,?,?,?,'sent','')").bind(session.username,recipientId,String(recipient.username||"").slice(0,80),content.slice(0,240),content.length).run();
+      return json({ok:true,recipient:{id:recipientId,username:String(recipient.username||"Unknown")}});
+    } catch(error) {
+      await env.DB.prepare("INSERT INTO bot_chat_logs(admin_username,recipient_id,recipient_username,message_preview,message_length,status,error) VALUES(?,?,?,?,?,'failed',?)").bind(session.username,recipientId,String(recipient.username||"").slice(0,80),content.slice(0,240),content.length,String(error.message||"DM delivery failed").slice(0,300)).run();
+      console.error("Bot Chat DM delivery failed",error);
+      if(error.status===403) return json({error:"Discord menolak DM ini. Pengguna mungkin membatasi DM dari server atau memblokir bot."},403);
+      return json({error:"DM gagal dikirim. Discord menolak permintaan atau bot tidak dapat membuka DM pengguna."},502);
+    }
+  }
   if (url.pathname === "/api/storefront/menu/sync" && request.method === "POST") {
     try { const message = await syncStorefrontMenu(env); return json({ok:true,message_id:message.id}); }
     catch (error) { return json({error:error.message||"Gagal sinkronisasi Main Menu."},400); }
