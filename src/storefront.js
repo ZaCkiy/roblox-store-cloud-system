@@ -618,6 +618,8 @@ async function sendRatingPromptToBuyerThread(env,ticket) {
     const message=await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
       method:"POST",
       body:JSON.stringify({
+        nonce:"rating-"+ticket.id,
+        enforce_nonce:true,
         content:"<@"+ticket.buyer_id+">\n**"+renderText(ui.texts.rating_title,{order_id:ticket.id})+"**\n"+renderText(ui.texts.rating_label,{user:ticket.buyer_name,order_id:ticket.id})+"\n\nSambil menunggu verifikasi Owner, silakan berikan penilaian untuk transaksi ini.",
         components:ratingComponents(ticket.id,ui),
         allowed_mentions:{parse:[]}
@@ -1199,7 +1201,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
       console.error("Storefront proof forwarding or buyer confirmation prompt failed",error);
       return reply("Bukti belum berhasil diproses sepenuhnya. Tidak ada verifikasi yang dapat dilakukan. Silakan coba unggah ulang.");
     }
-    return reply("Bukti pembayaran diteruskan ke Owner. Tekan Konfirmasi Pembayaran di Buyer Thread untuk membuka Rating.");    return reply("Bukti pembayaran berhasil diunggah ke Buyer List dan menunggu pemeriksaan Owner.");
+    return reply("Bukti pembayaran diteruskan ke Owner. Tekan Konfirmasi Pembayaran di Buyer Thread untuk membuka Rating.");
   }
 
   if (type===3 && customId.startsWith("storefront_payment_confirm:")) {
@@ -1248,7 +1250,8 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     const paymentStatus=success ? "accepted" : "rejected";
     const decision=await env.DB.prepare(
       "UPDATE storefront_tickets SET status=?,payment_confirmation_status=?,owner_decision_by=?,owner_decision_at=CURRENT_TIMESTAMP,completed_at=CASE WHEN ?='completed' THEN CURRENT_TIMESTAMP ELSE completed_at END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted' AND payment_confirmation_status='payment_confirmed'"
-    ).bind(nextStatus,paymentStatus,userId,nextStatus,id).run();    if (Number(decision.meta?.changes || 0)!==1) return reply("Tiket sudah diputuskan sebelumnya.");
+    ).bind(nextStatus,paymentStatus,userId,nextStatus,id).run();
+    if (Number(decision.meta?.changes || 0)!==1) return reply("Tiket sudah diputuskan sebelumnya.");
     const notice=success
       ? "Pembayaran diterima. Pesanan #"+id+" selesai. Terima kasih!"
       : "Pembayaran untuk pesanan #"+id+" ditolak Owner. Hubungi Admin jika ada kesalahan.";
@@ -1259,8 +1262,11 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
       }).catch(error=>console.error("Could not remove payment decision buttons",error));
     }
     if(success) {
-      await env.DB.prepare("UPDATE storefront_reviews SET review_status='ready_to_publish',review_status_updated_at=CURRENT_TIMESTAMP WHERE ticket_id=? AND review_status='pending_verification'").bind(id).run();
-      ctx.waitUntil(publishStorefrontReview(env,id).catch(error=>console.error("Review publication after Owner approval failed",error)));
+      const pendingReview=await env.DB.prepare("SELECT 1 FROM storefront_reviews WHERE ticket_id=?").bind(id).first();
+      if(pendingReview) {
+        await env.DB.prepare("UPDATE storefront_reviews SET review_status='ready_to_publish',review_status_updated_at=CURRENT_TIMESTAMP WHERE ticket_id=? AND review_status='pending_verification'").bind(id).run();
+        ctx.waitUntil(publishStorefrontReview(env,id).catch(error=>console.error("Review publication after Owner approval failed",error)));
+      }
     } else {
       await env.DB.prepare("UPDATE storefront_reviews SET review_status='rejected',review_status_updated_at=CURRENT_TIMESTAMP WHERE ticket_id=? AND review_status IN ('pending_verification','ready_to_publish','failed')").bind(id).run();
     }
@@ -1378,8 +1384,6 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     })());
     return Response.json({type:5,data:{flags:64}});
   }
-
-  return null;
 
   return null;
 }
