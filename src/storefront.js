@@ -7,6 +7,29 @@ async function sendDiscord(env,path,token,options={}) {
   return discordApi(path,token,options);
 }
 
+async function updatePaymentMethodPanel(env,interaction,method,ticketId) {
+  const image=String(method.image||"");
+  const embed={title:String(method.name||"Metode pembayaran").slice(0,256),description:String(method.instructions||"Ikuti instruksi pembayaran dari Admin.").slice(0,4000),color:0x5865F2,footer:{text:"Ticket #"+ticketId}};
+  const payload={content:"**Detail Pembayaran · "+String(method.name||"Metode pembayaran").slice(0,100)+"**",embeds:[embed],components:interaction.message?.components||[],allowed_mentions:{parse:[]}};
+  const path="/channels/"+interaction.channel_id+"/messages/"+interaction.message.id;
+  const dataUri=image.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if(dataUri) {
+    const mime=dataUri[1],ext=mime==="image/jpeg"?"jpg":mime.split("/")[1];
+    const filename="payment-method-"+String(method.id||"image").replace(/[^a-zA-Z0-9_-]/g,"").slice(0,40)+"."+ext;
+    embed.image={url:"attachment://"+filename};
+    const binary=atob(dataUri[2]),bytes=new Uint8Array(binary.length);
+    for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
+    const form=new FormData();
+    form.append("payload_json",JSON.stringify({...payload,attachments:[{id:0,filename}]}));
+    form.append("files[0]",new Blob([bytes],{type:mime}),filename);
+    const response=await fetch("https://discord.com/api/v10"+path,{method:"PATCH",headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},body:form});
+    if(!response.ok) throw new Error("Discord payment panel image update failed: HTTP "+response.status+" "+(await response.text()).slice(0,300));
+    return response.json();
+  }
+  if(/^https:\/\//i.test(image)) embed.image={url:image};
+  return sendDiscord(env,path,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)});
+}
+
 const reply = content => Response.json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
 const values = interaction => (interaction.data?.components || []).flatMap(row => row.components || []);
 const getValue = (interaction, id) => String(values(interaction).find(item => item.custom_id === id)?.value || "").trim();
@@ -602,7 +625,8 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     try { methods=JSON.parse(raw); if (!Array.isArray(methods)) methods=[]; } catch {}
     const method=methods.find(item=>String(item.id)===methodId);
     if (!method) return reply("Metode pembayaran tidak tersedia.");
-    return Response.json({type:4,data:{content:(method.name || "Metode pembayaran")+"\n"+(method.instructions || "Ikuti instruksi pembayaran dari Admin.")+(method.image ? "\n"+String(method.image).slice(0,1800) : ""),allowed_mentions:{parse:[]}}});
+    ctx.waitUntil(updatePaymentMethodPanel(env,interaction,method,id).catch(error=>console.error("Payment method panel update failed",error)));
+    return Response.json({type:6});
   }
 
   if (type===3 && customId.startsWith("storefront_proof:")) {
