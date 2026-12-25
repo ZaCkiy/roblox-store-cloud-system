@@ -624,7 +624,13 @@ export function validateFieldAnswers(fields, rawAnswers, pricing = {}) {
       let max = f.max_val !== null && f.max_val !== undefined ? Number(f.max_val) : null;
       if (f.field_key === "robux_amount" || f.field_key === "quantity") {
         if (pricing.min_quantity) min = Math.max(min ?? 0, Number(pricing.min_quantity));
-        if (pricing.max_quantity) max = min !== null ? Math.max(min, Math.min(max ?? Number(pricing.max_quantity), Number(pricing.max_quantity))) : Number(pricing.max_quantity);
+        if (pricing.max_quantity) max = max !== null
+          ? Math.min(max, Number(pricing.max_quantity))
+          : Number(pricing.max_quantity);
+      }
+      if (min !== null && max !== null && min > max) {
+        errors.push(`${label} memiliki rentang jumlah yang tidak valid pada konfigurasi layanan.`);
+        continue;
       }
       if (min !== null && num < min) {
         errors.push(`${label} minimal ${min.toLocaleString("id-ID")}.`);
