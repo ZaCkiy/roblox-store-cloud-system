@@ -11,8 +11,11 @@ ALTER TABLE storefront_reviews
   CHECK(review_status IN ('pending_verification','ready_to_publish','publishing','published','failed','rejected'));
 
 ALTER TABLE storefront_reviews
-  ADD COLUMN review_status_updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP;
+  ADD COLUMN review_status_updated_at TEXT NOT NULL DEFAULT '';
 
 UPDATE storefront_reviews
-SET review_status='published', review_status_updated_at=CURRENT_TIMESTAMP
+SET review_status_updated_at=CURRENT_TIMESTAMP;
+
+UPDATE storefront_reviews
+SET review_status='published'
 WHERE published_message_id<>'';
