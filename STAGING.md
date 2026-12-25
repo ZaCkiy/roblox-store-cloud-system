@@ -6,6 +6,8 @@
 - D1: `roblox-store-db-staging` (`0b6b070c-a1ce-4631-beb5-4a4d54714d7e`)
 - Environment variable: `APP_ENV=staging`
 - Staging has no Cron triggers.
+- Control Panel shows a visible `STAGING · TEST ONLY` badge when running in this environment.
+- Discord interactions are rejected unless they originate from the configured staging test Guild ID.
 - Production Worker and production D1 identifiers remain unchanged.
 - Staging login uses a dedicated `staging-owner` identity. Production accounts are not accepted in staging, and the staging identity is not accepted in production.
 - The staging database starts empty and is migrated independently. No production customer, order, payment, or admin data is copied.
