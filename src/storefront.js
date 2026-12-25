@@ -507,9 +507,15 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     ).bind(price,subtotal,check.percent,discount,total,id,userId).run();
     if (Number(update.meta?.changes || 0)!==1) return reply("Harga gagal disimpan. Tiket mungkin sudah diproses.");
     const updatedTicket={...ticket,unit_price_idr:price,subtotal_idr:subtotal};
-    await sendBuyerPriceConfirmation(env,updatedTicket,total,check.percent,discount);
+    try {
+      await sendBuyerPriceConfirmation(env,updatedTicket,total,check.percent,discount);
+    } catch(error) {
+      console.error("Buyer price DM failed",error);
+      await env.DB.prepare("UPDATE storefront_tickets SET status='awaiting_price',updated_at=CURRENT_TIMESTAMP WHERE id=? AND claimed_by=? AND status='awaiting_buyer_confirmation'").bind(id,userId).run();
+      return reply("Harga tersimpan, tetapi DM pembeli gagal dikirim. Minta pembeli membuka DM dari server, lalu tekan Tetapkan Harga lagi.");
+    }
     return Response.json({type:4,data:{
-      content:priceQuoteLines(updatedTicket,total,check.percent,discount).join("\n")+"\n\n<@"+ticket.buyer_id+"> menerima rincian harga melalui DM. Panel ini hanya terlihat oleh kamu.",
+      content:priceQuoteLines(updatedTicket,total,check.percent,discount).join("\n")+"\n\nRincian harga sudah dikirim ke DM pembeli. Panel ini hanya terlihat oleh kamu.",
       flags:64,
       allowed_mentions:{parse:[]}
     }});
