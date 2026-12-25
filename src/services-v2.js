@@ -943,6 +943,21 @@ export async function logTicketActivity(env, ticketId, actorId, actorRole, event
   }
 }
 
+
+export function buildTicketProofSummary(ticket, savedFields = []) {
+  const detail = (savedFields || [])
+    .map(field => "**" + String(field.label_snapshot || "Detail").slice(0, 80) + "**: " + String(field.value_text || "").slice(0, 180))
+    .join("\n")
+    .slice(0, 1024)
+    || (ticket.ticket_type === "robux"
+      ? Number(ticket.robux_amount).toLocaleString("id-ID") + " Robux"
+      : String(ticket.item_name || "Limited Item") + " × " + Number(ticket.quantity || 1));
+  return {
+    serviceLabel: String(ticket.service_name_snapshot || (ticket.ticket_type === "robux" ? "Robux Visend" : "Limited Item")).slice(0, 100),
+    detail: detail || "Tidak ada rincian tambahan."
+  };
+}
+
 export async function getTicketDetailV2(env, ticketId) {
   const ticket = await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=?").bind(ticketId).first();
   if (!ticket) return null;
