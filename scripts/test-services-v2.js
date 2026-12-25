@@ -57,7 +57,7 @@ test("dynamic forms paginate at five fields per Discord modal", () => {
 test("dynamic field validation enforces required, numeric, link and select rules", () => {
   const fields = [
     { field_key: "username", label: "Username", field_type: "short_text", required: 1, min_val: 3, max_val: 20, enabled: 1 },
-    { field_key: "quantity", label: "Quantity", field_type: "number", required: 1, min_val: 1, max_val: 100, enabled: 1 },
+    { field_key: "quantity", label: "Quantity", field_type: "number", required: 1, min_val: 1, max_val: 2000, enabled: 1 },
     { field_key: "link", label: "Reference", field_type: "link", required: 1, min_val: 8, max_val: 300, enabled: 1 },
     { field_key: "type", label: "Type", field_type: "select", required: 1, options: ["UGC", "Upload"], enabled: 1 }
   ];
@@ -77,6 +77,11 @@ test("dynamic field validation enforces required, numeric, link and select rules
     link: "javascript:alert(1)",
     type: "other"
   });
+  const conflictingBounds = validateFieldAnswers([
+    { field_key: "quantity", label: "Quantity", field_type: "number", required: 1, min_val: 80, max_val: 100, enabled: 1 }
+  ], { quantity: "90" }, { min_quantity: 90, max_quantity: 50 });
+  assert.equal(conflictingBounds.ok, false);
+  assert.match(conflictingBounds.errors[0], /rentang jumlah yang tidak valid/);
   assert.equal(invalid.ok, false);
   assert.equal(invalid.errors.length, 4);
 });
