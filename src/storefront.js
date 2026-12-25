@@ -166,7 +166,7 @@ async function showPaymentInstructions(env, interaction, ticket) {
       components:methods.slice(index,index+5).map(method=>({
         type:2,
         style:1,
-        label:String(method.label || method.name || "Metode").slice(0,80),
+        label:(String(method.icon||"").trim()+" "+String(method.label || method.name || "Metode")).trim().slice(0,100),
         custom_id:"storefront_payment:"+String(method.id || "")+":"+ticket.id
       }))
     });
