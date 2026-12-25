@@ -642,6 +642,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
   const userId=String(user.id || "");
 
   if (type===2 && interaction.data?.name==="storefront_menu_sync") {
+    if (!await isAdmin(env,userId)) return reply("Hanya Admin terdaftar yang dapat menyinkronkan Main Menu.");
     try {
       await syncStorefrontMenu(env);
       return reply("Main Menu berhasil disinkronkan. Pesan lama diperbarui jika masih tersedia.");
@@ -818,17 +819,22 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
         });
         await logTicketActivity(env,id,userId,"admin","ticket_claimed",{service_slug:ticket.service_slug||""});
 
-        // Auto-quote for auto_per_unit services (e.g. Robux Visend) using immutable snapshot rate
-        const effectiveMode=snapshot?.pricing_mode||ticket.pricing_mode||"admin_per_unit";
-        const autoRate=Number(snapshot?.pricing?.default_unit_price_idr||0);
-        const autoQuoteEnabled=Boolean(snapshot?.ticket_rules?.auto_quote_on_claim!==false);
+        // New tickets use their immutable snapshot. Pre-V2 Robux Visend tickets have
+        // no snapshot, so preserve the legacy Rp13/Robux auto-quote behavior.
+        const legacyVisend=ticket.ticket_type==="robux" && (ticket.service_slug==="robux_visend" || !ticket.service_slug);
+        const effectiveMode=snapshot?.pricing_mode||ticket.pricing_mode||(legacyVisend?"auto_per_unit":"admin_per_unit");
+        const autoRate=Number(snapshot?.pricing?.default_unit_price_idr ?? (legacyVisend?13:0));
+        const autoQuoteEnabled=snapshot
+          ? snapshot.ticket_rules?.auto_quote_on_claim!==false
+          : legacyVisend;
+        const allowDiscount=snapshot?.pricing?.allow_discount_code ?? legacyVisend;
         if(effectiveMode==="auto_per_unit" && autoQuoteEnabled && autoRate>0) {
           const calc=calculateServicePrice({
             pricingMode:"auto_per_unit",
             unitPriceIdr:autoRate,
             quantity:Number(ticket.robux_amount||ticket.quantity||1),
             discountPercent:check.percent,
-            allowDiscountCode:Boolean(snapshot?.pricing?.allow_discount_code ?? true)
+            allowDiscountCode:Boolean(allowDiscount)
           });
           if(calc.ok) {
             await env.DB.prepare(
