@@ -666,6 +666,8 @@ async function publishStorefrontReview(env,ticketId) {
     const message=await sendDiscord(env,"/channels/"+channel+"/messages",env.DISCORD_BOT_TOKEN,{
       method:"POST",
       body:JSON.stringify({
+        nonce:"review-"+ticketId,
+        enforce_nonce:true,
         embeds:[{
           title:"Review Pembelian",
           color:0x5865F2,
@@ -1202,20 +1204,22 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
 
   if (type===3 && customId.startsWith("storefront_payment_confirm:")) {
     const id=customId.slice("storefront_payment_confirm:".length);
-    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=?").bind(id,userId).first();
-    if(!ticket || !["proof_submitted","completed"].includes(ticket.status)) return reply("Tiket tidak valid atau belum mengirim bukti pembayaran.");
-    if(ticket.payment_confirmation_status==="rejected" || ticket.status==="cancelled") return reply("Pembayaran sudah ditolak Owner. Rating tidak tersedia.");
-    if(ticket.payment_confirmation_status==="pending") {
-      const updated=await env.DB.prepare(
-        "UPDATE storefront_tickets SET payment_confirmation_status='payment_confirmed',buyer_payment_confirmed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND buyer_id=? AND status='proof_submitted' AND payment_confirmation_status='pending'"
-      ).bind(id,userId).run();
-      if(Number(updated.meta?.changes||0)!==1) {
-        const latest=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=?").bind(id,userId).first();
-        if(!canBuyerSubmitRating(latest)) return reply("Konfirmasi pembayaran tidak dapat diproses. Periksa status tiket atau hubungi Admin.");
-      }
-    }
     ctx.waitUntil((async()=>{
       try {
+        const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=?").bind(id,userId).first();
+        if(!ticket || !["proof_submitted","completed"].includes(ticket.status)) {
+          await followup(env,interaction,{content:"Tiket tidak valid atau belum mengirim bukti pembayaran.",flags:64});
+          return;
+        }
+        if(ticket.payment_confirmation_status==="rejected" || ticket.status==="cancelled") {
+          await followup(env,interaction,{content:"Pembayaran sudah ditolak Owner. Rating tidak tersedia.",flags:64});
+          return;
+        }
+        if(ticket.payment_confirmation_status==="pending") {
+          await env.DB.prepare(
+            "UPDATE storefront_tickets SET payment_confirmation_status='payment_confirmed',buyer_payment_confirmed_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP WHERE id=? AND buyer_id=? AND status='proof_submitted' AND payment_confirmation_status='pending'"
+          ).bind(id,userId).run();
+        }
         const latest=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=?").bind(id,userId).first();
         if(!canBuyerSubmitRating(latest)) throw new Error("Status pembayaran belum mengizinkan Rating.");
         await sendRatingPromptToBuyerThread(env,latest);
@@ -1390,7 +1394,6 @@ async function executeCloseTicket(env, interaction, ctx, id, userId) {
     const review=await env.DB.prepare("SELECT review_status,published_message_id FROM storefront_reviews WHERE ticket_id=?").bind(id).first();
     if(!review) return reply("Close ditahan. Pembeli belum mengirim Rating dan feedback untuk transaksi ini.");
   }
-  await logTicketActivity(env,id,userId,"admin","ticket_closed",{previous_status:ticket.status});
   const channelId=ticket.ticket_channel_id;
   ctx.waitUntil((async()=>{
     try {
@@ -1439,6 +1442,7 @@ async function executeCloseTicket(env, interaction, ctx, id, userId) {
         env.DB.prepare("DELETE FROM settings WHERE key=?").bind("admin_ticket_panel_thread:"+id),
         env.DB.prepare("DELETE FROM settings WHERE key=?").bind("admin_ticket_panel_message:"+id)
       ]);
+      await logTicketActivity(env,id,userId,"admin",buyerThreadDeleted && adminPanelDeleted ? "ticket_closed" : "ticket_close_partial",{previous_status:ticket.status,buyer_thread_deleted:buyerThreadDeleted,admin_thread_deleted:adminPanelDeleted});
       await followup(env,interaction,{content:(buyerThreadDeleted
         ? "Buyer Thread berhasil dihapus."
         : "Buyer Thread belum berhasil dihapus.")+" "+(adminPanelDeleted
