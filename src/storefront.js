@@ -495,18 +495,13 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
         });
 
         const productLabel=ticket.ticket_type==="robux"?"Robux":"Limited Item";
-        await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
-          method:"POST",
-          body:JSON.stringify({
-            content:"**Panel Admin · Tiket #"+id+"**\\nAdmin yang melakukan Claim dapat menetapkan harga melalui tombol di bawah. Respons panel hanya terlihat oleh Admin.",
-            components:[{type:1,components:[{type:2,style:1,label:"Tetapkan Harga "+productLabel,custom_id:"storefront_set_price:"+id}]}],
-            allowed_mentions:{parse:[]}
-          })
-        });
         await followup(env,interaction,{
-          content:"Tiket #"+id+" berhasil di-Claim. Buka thread untuk mengatur harga melalui Panel Admin.",
+          content:"Tiket #"+id+" berhasil di-Claim. Panel pengaturan harga ini hanya terlihat oleh kamu sebagai Admin yang melakukan Claim.",
           flags:64,
-          components:[{type:1,components:[{type:2,style:5,label:"Buka Thread Tiket",url:"https://discord.com/channels/"+interaction.guild_id+"/"+ticket.ticket_channel_id}]}],
+          components:[{type:1,components:[
+            {type:2,style:1,label:"Tetapkan Harga "+productLabel,custom_id:"storefront_set_price:"+id},
+            {type:2,style:5,label:"Buka Thread Tiket",url:"https://discord.com/channels/"+interaction.guild_id+"/"+ticket.ticket_channel_id}
+          ]}],
           allowed_mentions:{parse:[]}
         });
       } catch(error) {
@@ -695,15 +690,12 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
         }).catch(()=>{});
       }
     }
-    await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
-      method:"POST",
-      body:JSON.stringify({
-        content:"**Panel Admin · Close Tiket #"+id+"**\\nPembayaran telah diputuskan. Admin atau Owner dapat membuka panel penutupan melalui tombol ini.",
-        components:[{type:1,components:[{type:2,style:4,label:"Buka Panel Close Tiket",custom_id:"storefront_close_panel:"+id}]}],
-        allowed_mentions:{parse:[]}
-      })
-    }).catch(error=>console.error("Close panel entry point failed",error));
-    return reply("Keputusan pembayaran tersimpan. Notifikasi dan panel Close Tiket telah dikirim ke thread.");
+    return Response.json({type:4,data:{
+      content:"Keputusan pembayaran tersimpan untuk tiket #"+id+". Panel Close Tiket hanya terlihat oleh kamu. Admin atau Owner lain dapat membuka panel melalui jalur Admin mereka.",
+      flags:64,
+      components:[{type:1,components:[{type:2,style:4,label:"Buka Panel Close Tiket",custom_id:"storefront_close_panel:"+id}]}],
+      allowed_mentions:{parse:[]}
+    }});
   }
 
   if (type===3 && customId.startsWith("storefront_rate:")) {
