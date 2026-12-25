@@ -1263,7 +1263,7 @@ async function executeCloseTicket(env, interaction, ctx, id, userId) {
         }
       }
       const ratingDelivery=await setting(env,ratingKey,"");
-      const buyerThreadDeleted=ratingDelivery!=="thread";
+      const buyerThreadDeleted=ticket.status!=="completed" || ratingDelivery==="dm" || ratingDelivery==="rated";
       if(buyerThreadDeleted) await sendDiscord(env,"/channels/"+channelId,env.DISCORD_BOT_TOKEN,{method:"DELETE"});
       const adminPanelThread=await setting(env,"admin_ticket_panel_thread:"+id,"");
       let adminPanelDeleted=!adminPanelThread;
@@ -1282,7 +1282,7 @@ async function executeCloseTicket(env, interaction, ctx, id, userId) {
       ]);
       await followup(env,interaction,{content:(buyerThreadDeleted
         ? "Thread pembeli berhasil dihapus."
-        : "DM rating gagal, jadi thread pembeli dipertahankan sementara agar Buyer dapat mengirim rating. Thread akan dihapus setelah rating dikirim.")+" "+(adminPanelDeleted
+        : "Rating belum berhasil dikirim lewat DM. Thread pembeli dipertahankan sementara untuk tindak lanjut.")+" "+(adminPanelDeleted
         ? "Private thread panel Admin telah dihapus."
         : "Private thread Admin gagal dihapus dan referensinya disimpan agar dapat dipulihkan. Periksa izin Manage Threads bot.")});
     } catch(error) {
