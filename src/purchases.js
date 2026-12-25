@@ -256,7 +256,10 @@ async function processProofUpload(env, interaction, orderId) {
         ...orderPriceFields(order),
         {name:"Waktu",value:new Date().toISOString(),inline:true}
       ],image:{url:`attachment://${filename}`}}],
-      components:[{type:1,components:[{type:2,style:3,label:"Done · Pesanan selesai",custom_id:`purchase_done:${orderId}`}]}],
+      components:[{type:1,components:[
+        {type:2,style:3,label:"Pembayaran Berhasil",custom_id:`purchase_done:${orderId}`},
+        {type:2,style:4,label:"Pembayaran Gagal",custom_id:`purchase_failed:${orderId}`}
+      ]}],
       allowed_mentions:{parse:[]}
     };
     const form = new FormData();
@@ -354,9 +357,9 @@ async function recoverProofUrl(env, order) {
 }
 async function processDone(env, interaction, orderId) {
   const user = interaction.member?.user || interaction.user || {};
-  const admin = await env.DB.prepare("SELECT discord_id FROM store_admins WHERE discord_id=?").bind(user.id).first();
-  const envAdmins = (env.ADMIN_DISCORD_IDS || "").split(",").map(x=>x.trim()).filter(Boolean);
-  if (!admin && !envAdmins.includes(user.id)) return followup(env,interaction,{content:"Gagal. Kamu tidak memiliki izin untuk menggunakan tombol ini."});
+  const ownerId = await setting(env,"owner_discord_id");
+  if (!/^\\d{15,22}$/.test(ownerId)) return followup(env,interaction,{content:"Owner Discord ID belum dikonfigurasi di Control Panel. Pembayaran belum dapat diputuskan."});
+  if (String(user.id) !== String(ownerId)) return followup(env,interaction,{content:"Akses ditolak. Hanya Owner yang terdaftar di Control Panel dapat mengonfirmasi pembayaran."});
   const order = await env.DB.prepare("SELECT * FROM purchase_orders WHERE id=?").bind(orderId).first();
   if (!order) return followup(env,interaction,{content:"Pesanan tidak ditemukan."});
   if (order.status !== "proof_submitted") return followup(env,interaction,{content:"Pesanan ini sudah diproses atau belum memiliki bukti pembayaran."});
@@ -437,6 +440,27 @@ async function processDone(env, interaction, orderId) {
   await followup(env,interaction,{
     content:`Pesanan #${orderId} selesai. Stok berkurang dan transaksi tercatat. ${deliveryStatus}.`
   });
+}
+async function processPaymentFailed(env, interaction, orderId) {
+  const user = interaction.member?.user || interaction.user || {};
+  const ownerId = await setting(env,"owner_discord_id");
+  if (!/^\\d{15,22}$/.test(ownerId)) return followup(env,interaction,{content:"Owner Discord ID belum dikonfigurasi di Control Panel. Pembayaran belum dapat diputuskan."});
+  if (String(user.id) !== String(ownerId)) return followup(env,interaction,{content:"Akses ditolak. Hanya Owner yang terdaftar di Control Panel dapat memutuskan pembayaran."});
+  const order = await env.DB.prepare("SELECT * FROM purchase_orders WHERE id=?").bind(orderId).first();
+  if (!order) return followup(env,interaction,{content:"Pesanan tidak ditemukan."});
+  const result = await env.DB.prepare("UPDATE purchase_orders SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'").bind(orderId).run();
+  if (Number(result.meta?.changes || 0) !== 1) return followup(env,interaction,{content:"Pesanan sudah diproses atau tidak memiliki bukti pembayaran yang menunggu verifikasi."});
+  const notice = "Pembayaran untuk pesanan #"+orderId+" dinyatakan gagal oleh Owner. Silakan hubungi admin toko jika kamu merasa terjadi kesalahan.";
+  let dmSent=false;
+  try {
+    const dm=await discordApi("/users/@me/channels",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({recipient_id:order.buyer_id})});
+    await discordApi("/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:notice,allowed_mentions:{parse:[]}})});
+    dmSent=true;
+  } catch(error) {
+    console.error("Payment failure recorded but buyer DM failed",{orderId,message:String(error?.message||error)});
+  }
+  await discordApi("/channels/"+order.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:notice,allowed_mentions:{parse:[]}})}).catch(error=>console.error("Payment failure ticket notice failed",error));
+  return followup(env,interaction,{content:"Pembayaran pesanan #"+orderId+" ditandai gagal. "+(dmSent?"Pembeli sudah menerima DM.":"DM pembeli gagal dikirim.")});
 }
 export function purchaseModalResponse() {
   return {type:9,data:{custom_id:"purchase_roblox_modal",title:"Data Pembelian",components:[{type:1,components:[{type:4,custom_id:"roblox_username",label:"Username Roblox",style:1,min_length:3,max_length:20,required:true,placeholder:"Masukkan username Roblox"}]}]}};
@@ -520,6 +544,14 @@ export async function handlePurchaseInteraction(env, interaction, ctx) {
     ctx.waitUntil(processProofUpload(env,interaction,id).catch(async e=>{
       console.error("Purchase proof modal upload failed",{orderId:id,message:String(e?.message||e)});
       await followup(env,interaction,{content:"Gagal mengunggah bukti pembayaran. Coba ulangi sekali lagi atau hubungi admin."}).catch(()=>{});
+    }));
+    return Response.json({type:5,data:{flags:64}});
+  }
+  if (type === 3 && customId.startsWith("purchase_failed:")) {
+    const id=customId.slice("purchase_failed:".length);
+    ctx.waitUntil(processPaymentFailed(env,interaction,id).catch(async e=>{
+      console.error("Payment failure decision failed",e);
+      await followup(env,interaction,{content:"Gagal mencatat keputusan pembayaran. Hubungi owner."}).catch(()=>{});
     }));
     return Response.json({type:5,data:{flags:64}});
   }
