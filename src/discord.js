@@ -77,3 +77,37 @@ export async function upsertDashboard(env, payload) {
   await env.DB.prepare("INSERT OR REPLACE INTO settings(key,value) VALUES('dashboard_message_id',?)").bind(result.id).run();
   return result;
 }
+
+
+export async function upsertStorefrontMenu(env) {
+  const read = async key => (await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(key).first())?.value || "";
+  const channelId = await read("ticket_channel_id");
+  if (!/^\\d{15,22}$/.test(channelId)) throw new Error("Ticket Channel ID belum dikonfigurasi.");
+  const title = (await read("storefront_menu_title")) || "Pilih layanan yang ingin dibeli";
+  const description = (await read("storefront_menu_description")) || "Pilih layanan di bawah ini untuk memulai pesanan.";
+  const banner = await read("storefront_menu_banner");
+  const colorRaw = await read("dashboard_color");
+  const color = /^[0-9a-fA-F]{6}$/.test(colorRaw) ? parseInt(colorRaw,16) : 0x5865F2;
+  const embed = { title, description, color, footer:{text:"Roblox Store"} };
+  if (/^https:\\/\\//i.test(banner)) embed.image = {url:banner};
+  const payload = {
+    embeds:[embed],
+    components:[{type:1,components:[
+      {type:2,style:1,label:"Robux",custom_id:"storefront_buy_robux",emoji:{name:"💎"}},
+      {type:2,style:2,label:"Limited Item",custom_id:"storefront_buy_limited",emoji:{name:"🎒"}}
+    ]}],
+    allowed_mentions:{parse:[]}
+  };
+  const storedId = await read("storefront_menu_message_id");
+  let message;
+  if (storedId) {
+    try {
+      message = await discordApi("/channels/"+channelId+"/messages/"+storedId,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)});
+    } catch (error) {
+      if (error.status !== 404) throw error;
+    }
+  }
+  if (!message) message = await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
+  await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('storefront_menu_message_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(message.id).run();
+  return message;
+}
