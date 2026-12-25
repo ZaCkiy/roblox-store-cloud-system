@@ -1,5 +1,5 @@
 import { verifyDiscordRequest, signSession, verifySessionCookie } from "./security.js";
-import { registerCommands, upsertDashboard, upsertStorefrontMenu, discordApi } from "./discord.js";
+import { registerCommands, upsertDashboard, discordApi } from "./discord.js";
 import { buildDashboardEmbed, dashboardData, rupiah, syncMemberCount } from "./store.js";
 import { verifyUserPassword } from "./users.js";
 import { handlePurchaseInteraction, purchaseModalResponse } from "./purchases.js";
@@ -134,11 +134,11 @@ async function adminApi(request, env, url) {
   }
   if (url.pathname === "/api/storefront/menu/publish" && request.method === "POST") {
     try {
-      const message = await upsertStorefrontMenu(env);
+      const message = await syncStorefrontMenu(env);
       return json({ok:true,message_id:message.id,channel_id:message.channel_id});
     } catch (error) {
       console.error("Storefront menu publish failed",error);
-      return json({error:"Gagal menerbitkan Main Menu Discord. Periksa Ticket Channel ID dan izin bot."},502);
+      return json({error:"Gagal menerbitkan Main Menu Discord V2. Periksa Ticket Channel ID dan izin bot."},502);
     }
   }
   if (url.pathname === "/api/members/sync" && request.method === "POST") {
