@@ -578,8 +578,13 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
       } catch(error) {
         console.error("Storefront claim processing failed",error);
         await followup(env,interaction,{
-          content:"Tiket berhasil/ sedang diproses, tetapi panel penetapan harga gagal ditampilkan. Hubungi Owner dengan ID tiket #"+id+".",
-          flags:64
+          content:"Tiket #"+id+" berhasil di-Claim, tetapi private thread Admin gagal dibuat. Kontrol sementara hanya terlihat oleh kamu. Periksa izin Create Private Threads, Manage Threads, dan akses Admin.",
+          flags:64,
+          components:[{type:1,components:[
+            {type:2,style:1,label:"Tetapkan Harga",custom_id:"storefront_set_price:"+id},
+            {type:2,style:5,label:"Buka Thread Tiket",url:"https://discord.com/channels/"+interaction.guild_id+"/"+(await env.DB.prepare("SELECT ticket_channel_id FROM storefront_tickets WHERE id=?").bind(id).first())?.ticket_channel_id}
+          ]}],
+          allowed_mentions:{parse:[]}
         }).catch(followupError=>console.error("Claim error follow-up failed",followupError));
       }
     })());
