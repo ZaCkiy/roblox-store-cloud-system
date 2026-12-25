@@ -250,17 +250,52 @@ async function sendBuyerPriceConfirmation(env,ticket,total,discountPercent,disco
   });
 }
 
-function paymentPanelV2(title, body, ticketId, actions, imageUrl="") {
-  const children=[
+function paymentPanelV2(title, body, ticketId, actions, imageUrl="", storeImageUrl="") {
+  const children=[];
+  if(storeImageUrl) children.push({type:12,items:[{media:{url:storeImageUrl},description:"IMAGE STORE"}]});
+  children.push(
     {type:10,content:"## "+String(title||"Pembayaran").slice(0,200)},
     {type:14,divider:true,spacing:1},
     {type:10,content:String(body||"").slice(0,4000)}
-  ];
+  );
   if(imageUrl) children.push({type:12,items:[{media:{url:imageUrl},description:"Gambar metode pembayaran"}]});
   const actionRows=actions?.length
     ? (actions[0]?.type===1 ? actions : [{type:1,components:actions}])
     : [];
   return [{type:17,accent_color:0x5865F2,components:children},...actionRows];
+}
+
+async function sendPaymentPanel(env,path,payload,method="POST") {
+  const configured=await applyButtonConfig(env,payload);
+  const assets=[];
+  const imageKeys=["payment_store_image","payment_method_image"];
+  for(const key of imageKeys) {
+    const value=key==="payment_store_image" ? await setting(env,key,"") : "";
+    if(!value) continue;
+    const match=String(value).match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+    if(!match) continue;
+    const mime=match[1],ext=mime==="image/jpeg"?"jpg":mime.split("/")[1];
+    const filename=key==="payment_store_image" ? "image-store."+ext : "payment-method."+ext;
+    assets.push({key,mime,filename,bytes:Uint8Array.from(atob(match[2]),char=>char.charCodeAt(0))});
+  }
+  if(!assets.length) {
+    return discordApi(path,env.DISCORD_BOT_TOKEN,{method,body:JSON.stringify(configured)});
+  }
+  const store=assets.find(asset=>asset.key==="payment_store_image");
+  if(store) {
+    const container=configured.components?.find(component=>component.type===17);
+    const media=container?.components?.find(component=>component.type===12 && component.items?.[0]?.description==="IMAGE STORE");
+    if(media) media.items[0].media.url="attachment://"+store.filename;
+  }
+  const form=new FormData();
+  form.append("payload_json",JSON.stringify({...configured,attachments:assets.map((asset,index)=>({id:index,filename:asset.filename}))}));
+  assets.forEach((asset,index)=>form.append("files["+index+"]",new Blob([asset.bytes],{type:asset.mime}),asset.filename));
+  const response=await fetch("https://discord.com/api/v10"+path,{
+    method,headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},body:form
+  });
+  const raw=await response.text();
+  if(!response.ok) throw new Error("Discord payment panel upload failed: HTTP "+response.status+" "+raw.slice(0,400));
+  return raw ? JSON.parse(raw) : null;
 }
 
 function paymentMethodActions(ticketId) {
@@ -284,31 +319,47 @@ function paymentMethodRows(methods,ticketId) {
 
 async function updatePaymentMethodPanel(env,interaction,method,ticketId) {
   const image=String(method.image||"");
+  const storeImage=await setting(env,"payment_store_image","");
   const name=String(method.name||method.label||"Metode pembayaran").slice(0,100);
-  const body="Ticket ID: #"+ticketId+"\\n\\n"+String(method.instructions||"Ikuti instruksi pembayaran dari Admin.").slice(0,3500);
+  const instructions=String(method.instructions||"Ikuti instruksi pembayaran dari Admin.")
+    .replace(/\\\\r\\\\n/g,"\n").replace(/\\\\n/g,"\n").replace(/\\\\r/g,"\n");
+  const body="Ticket ID: #"+ticketId+"\n\n"+instructions.slice(0,3500);
+  const dataUri=image.match(/^data:(image\\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+  const imageUrl=dataUri
+    ? "attachment://payment-method-"+String(method.id||"method").replace(/[^a-zA-Z0-9_-]/g,"").slice(0,40)+"."+(dataUri[1]==="image/jpeg"?"jpg":dataUri[1].split("/")[1])
+    : (/^https:\\/\\//i.test(image)?image:"");
+  const storeMatch=storeImage.match(/^data:(image\\/(?:png|jpeg|webp));base64,/);
+  const storeUrl=storeMatch
+    ? "attachment://image-store."+(storeMatch[1]==="image/jpeg"?"jpg":storeMatch[1].split("/")[1])
+    : (/^https:\\/\\//i.test(storeImage)?storeImage:"");
   const payload={
-    flags:32768,
-    content:null,
-    components:paymentPanelV2(name,body,ticketId,paymentMethodActions(ticketId)),
+    flags:32768,content:null,
+    components:paymentPanelV2(name,body,ticketId,paymentMethodActions(ticketId),imageUrl,storeUrl),
     allowed_mentions:{parse:[]}
   };
   const path="/channels/"+interaction.channel_id+"/messages/"+interaction.message.id;
-  const dataUri=image.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
   if(dataUri) {
-    const mime=dataUri[1],ext=mime==="image/jpeg"?"jpg":mime.split("/")[1];
-    const filename="payment-"+String(method.id||"method").replace(/[^a-zA-Z0-9_-]/g,"").slice(0,40)+"."+ext;
-    payload.components=paymentPanelV2(name,body,ticketId,paymentMethodActions(ticketId),"attachment://"+filename);
-    const binary=atob(dataUri[2]),bytes=new Uint8Array(binary.length);
-    for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
+    const filename="payment-method-"+String(method.id||"method").replace(/[^a-zA-Z0-9_-]/g,"").slice(0,40)+"."+(dataUri[1]==="image/jpeg"?"jpg":dataUri[1].split("/")[1]);
+    const assets=[];
+    if(storeMatch) {
+      const match=storeImage.match(/^data:(image\\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+      assets.push({filename:"image-store."+(match[1]==="image/jpeg"?"jpg":match[1].split("/")[1]),mime:match[1],data:match[2]});
+    }
+    assets.push({filename,mime:dataUri[1],data:dataUri[2]});
+    const configured=await applyButtonConfig(env,payload);
     const form=new FormData();
-    form.append("payload_json",JSON.stringify({...payload,attachments:[{id:0,filename}]}));
-    form.append("files[0]",new Blob([bytes],{type:mime}),filename);
+    form.append("payload_json",JSON.stringify({...configured,attachments:assets.map((asset,index)=>({id:index,filename:asset.filename}))}));
+    assets.forEach((asset,index)=>{
+      const binary=atob(asset.data),bytes=new Uint8Array(binary.length);
+      for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
+      form.append("files["+index+"]",new Blob([bytes],{type:asset.mime}),asset.filename);
+    });
     const response=await fetch("https://discord.com/api/v10"+path,{method:"PATCH",headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},body:form});
-    if(!response.ok) throw new Error("Discord Components V2 payment image update failed: HTTP "+response.status+" "+(await response.text()).slice(0,300));
-    return response.json();
+    const raw=await response.text();
+    if(!response.ok) throw new Error("Discord payment panel update failed: HTTP "+response.status+" "+raw.slice(0,400));
+    return raw?JSON.parse(raw):null;
   }
-  if(/^https:\/\//i.test(image)) payload.components=paymentPanelV2(name,body,ticketId,paymentMethodActions(ticketId),image);
-  return sendDiscord(env,path,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)});
+  return sendPaymentPanel(env,path,payload,"PATCH");
 }
 
 async function restorePaymentMethodsPanel(env,interaction,ticket) {
@@ -321,10 +372,10 @@ async function restorePaymentMethodsPanel(env,interaction,ticket) {
   const body="Ticket ID: #"+ticket.id+"\\nTotal pembayaran: **"+rupiah(ticket.total_idr)+"**\\n\\n"+intro+"\\n"+after;
   const payload={
     flags:32768,content:null,
-    components:paymentPanelV2(renderText(ui.texts.payment_panel_title,{order_id:ticket.id}),body,ticket.id,paymentMethodRows(methods,ticket.id)),
+    components:paymentPanelV2(renderText(ui.texts.payment_panel_title,{order_id:ticket.id}),body,ticket.id,paymentMethodRows(methods,ticket.id),"",await setting(env,"payment_store_image","")),
     allowed_mentions:{parse:[]}
   };
-  return sendDiscord(env,"/channels/"+interaction.channel_id+"/messages/"+interaction.message.id,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)});
+  return sendPaymentPanel(env,"/channels/"+interaction.channel_id+"/messages/"+interaction.message.id,payload,"PATCH");
 }
 
 async function showPaymentInstructions(env,interaction,ticket) {
@@ -340,7 +391,7 @@ async function showPaymentInstructions(env,interaction,ticket) {
     components:paymentPanelV2(renderText(ui.texts.payment_panel_title,{order_id:ticket.id}),body,ticket.id,paymentMethodRows(methods,ticket.id)),
     allowed_mentions:{parse:[]}
   };
-  await sendDiscord(env,"/channels/"+interaction.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
+  await sendPaymentPanel(env,"/channels/"+interaction.channel_id+"/messages",payload,"POST");
 }
 
 async function rollbackBuyerConfirmation(env,ticket) {
