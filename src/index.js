@@ -42,7 +42,7 @@ async function adminApi(request, env, url) {
     const now = Math.floor(Date.now()/1000);
     const attempt = await env.DB.prepare("SELECT attempts,window_started_at,locked_until FROM login_attempts WHERE username_key=?").bind(usernameKey).first();
     if (Number(attempt?.locked_until || 0) > now) return json({error:"Terlalu banyak percobaan login. Coba lagi beberapa menit."},429,{"Retry-After":String(Number(attempt.locked_until)-now)});
-    const user = await verifyUserPassword(usernameKey, body.password);
+    const user = await verifyUserPassword(usernameKey, body.password, env);
     if (!user) {
       const windowStart = Number(attempt?.window_started_at || 0);
       const attempts = windowStart && now-windowStart < 900 ? Number(attempt?.attempts || 0)+1 : 1;
