@@ -3,9 +3,6 @@ import { applyButtonConfig } from "./ui-config.js";
 const API = "https://discord.com/api/v10";
 
 export async function discordApi(path, token, options = {}) {
-  if (options.uiEnv && options.body && typeof options.body === "string") {
-    try { const parsed=JSON.parse(options.body); options={...options,body:JSON.stringify(await applyButtonConfig(options.uiEnv,parsed))}; } catch (error) { if (error instanceof SyntaxError) throw error; throw error; }
-  }
   if (!token) throw new Error("DISCORD_BOT_TOKEN belum dikonfigurasi pada Cloudflare Worker.");
   const response = await fetch(`${API}${path}`, {
     ...options,
@@ -103,16 +100,17 @@ export async function upsertStorefrontMenu(env) {
     ]}],
     allowed_mentions:{parse:[]}
   };
+  const configuredPayload=await applyButtonConfig(env,payload);
   const storedId = await read("storefront_menu_message_id");
   let message;
   if (storedId) {
     try {
-      message = await discordApi("/channels/"+channelId+"/messages/"+storedId,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)});
+      message = await discordApi("/channels/"+channelId+"/messages/"+storedId,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(configuredPayload)});
     } catch (error) {
       if (error.status !== 404) throw error;
     }
   }
-  if (!message) message = await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
+  if (!message) message = await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(configuredPayload)});
   await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('storefront_menu_message_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(message.id).run();
   return message;
 }
