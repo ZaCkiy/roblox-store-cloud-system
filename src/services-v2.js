@@ -37,6 +37,22 @@ function safeJson(raw, fallback) {
   }
 }
 
+export function resolveTicketPricingMode(ticket, snapshot) {
+  const snapshotMode = String(snapshot?.pricing_mode || "");
+  if (PRICING_MODES.includes(snapshotMode)) return snapshotMode;
+
+  // Tickets created before Storefront V2 have no immutable snapshot.
+  // Preserve their original Admin-set price flow instead of auto-quoting
+  // them with the new Robux Visend default.
+  const legacyRobux = !snapshot &&
+    ticket?.ticket_type === "robux" &&
+    (!ticket?.service_slug || ticket.service_slug === "robux_visend");
+  if (legacyRobux) return "admin_per_unit";
+
+  const storedMode = String(ticket?.pricing_mode || "");
+  return PRICING_MODES.includes(storedMode) ? storedMode : "admin_per_unit";
+}
+
 export function normalizeSlug(raw) {
   return String(raw || "")
     .trim()
