@@ -292,7 +292,7 @@ async function updatePaymentMethodPanel(env,interaction,method,ticketId) {
     allowed_mentions:{parse:[]}
   };
   const path="/channels/"+interaction.channel_id+"/messages/"+interaction.message.id;
-  const dataUri=image.match(/^data:(image\\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+  const dataUri=image.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
   if(dataUri) {
     const mime=dataUri[1],ext=mime==="image/jpeg"?"jpg":mime.split("/")[1];
     const filename="payment-"+String(method.id||"method").replace(/[^a-zA-Z0-9_-]/g,"").slice(0,40)+"."+ext;
@@ -306,7 +306,7 @@ async function updatePaymentMethodPanel(env,interaction,method,ticketId) {
     if(!response.ok) throw new Error("Discord Components V2 payment image update failed: HTTP "+response.status+" "+(await response.text()).slice(0,300));
     return response.json();
   }
-  if(/^https:\\/\\//i.test(image)) payload.components=paymentPanelV2(name,body,ticketId,paymentMethodActions(ticketId),image);
+  if(/^https:\/\//i.test(image)) payload.components=paymentPanelV2(name,body,ticketId,paymentMethodActions(ticketId),image);
   return sendDiscord(env,path,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)});
 }
 
