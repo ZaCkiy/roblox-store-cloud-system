@@ -26,6 +26,22 @@ test("seven official categories keep their approved pricing modes", () => {
   assert.equal(DEFAULT_CATEGORIES.find(item => item.slug === "limited_item").is_legacy, 1);
 });
 
+test("all seven default buyer forms accept representative valid submissions", () => {
+  const answersBySlug = {
+    robux_visend: { roblox_username: "Player_01", robux_amount: "1000", discount_code: "" },
+    robux_vilog: { roblox_username: "Player_01", robux_amount: "1000", notes: "" },
+    robux_komu: { roblox_username: "Player_01", robux_amount: "1000", notes: "" },
+    limited_item: { roblox_username: "Player_01", item_name: "Dominus", quantity: "2", discount_code: "" },
+    open_gig_gamepass: { roblox_username: "Player_01", gamepass_link: "https://www.roblox.com/game-pass/123", proposed_price_idr: "50000", notes: "" },
+    jasa_ugc: { roblox_username: "Player_01", ugc_service_type: "Custom Aksesoris", reference_link: "https://example.com/ref", job_description: "Buat aksesoris sesuai referensi", notes: "" },
+    fee_rekber_mm: { party_one_discord_id: "123456789012345678", party_two_discord_id: "987654321098765432", transaction_amount_idr: "500000", transaction_description: "Transaksi item Roblox", notes: "" }
+  };
+  for (const category of DEFAULT_CATEGORIES) {
+    const result = validateFieldAnswers(category.fields, answersBySlug[category.slug], category.pricing);
+    assert.equal(result.ok, true, category.slug + ": " + result.errors.join("; "));
+  }
+});
+
 test("Main Menu shows every enabled category in Discord-safe rows", () => {
   const rows = buildMainMenuButtonRows(DEFAULT_CATEGORIES);
   assert.equal(rows.length, 2);
