@@ -69,8 +69,9 @@ test("Discord modal builder limits each step to five enabled fields", () => {
   assert.equal(first.rows.length, 5);
   assert.equal(first.hasMore, true);
   assert.equal(second.rows.length, 5);
-  assert.equal(second.hasMore, false);
-  assert.equal(third.rows.length, 0);
+  assert.equal(second.hasMore, true);
+  assert.equal(third.rows.length, 1);
+  assert.equal(third.hasMore, false);
   assert.equal(first.totalActive, 11);
 });
 
@@ -168,7 +169,7 @@ test("main menu uses Discord row limits and preserves legacy interaction IDs", (
   assert.deepEqual(rows.map(row => row.components.length), [5, 2]);
   assert.equal(rows[0].components[0].custom_id, "storefront_buy_robux");
   assert.equal(rows[0].components[3].custom_id, "storefront_buy_limited");
-  assert.equal(rows[1].components[0].custom_id, "storefront_svc:open_gig_gamepass");
+  assert.equal(rows[0].components[4].custom_id, "storefront_svc:open_gig_gamepass");
 });
 
 test("disabled categories are excluded from the Main Menu", () => {
