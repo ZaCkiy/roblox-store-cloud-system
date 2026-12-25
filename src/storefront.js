@@ -11,6 +11,7 @@ import {
   listPaymentMethods,
   saveTicketSnapshotAndFields,
   getTicketSnapshot,
+  resolveTicketPricingMode,
   logPriceOffer,
   logTicketActivity
 } from "./services-v2.js";
@@ -843,15 +844,12 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
         });
         await logTicketActivity(env,id,userId,"admin","ticket_claimed",{service_slug:ticket.service_slug||""});
 
-        // New tickets use their immutable snapshot. Pre-V2 Robux Visend tickets have
-        // no snapshot, so preserve the legacy Rp13/Robux auto-quote behavior.
-        const legacyVisend=ticket.ticket_type==="robux" && (ticket.service_slug==="robux_visend" || !ticket.service_slug);
-        const effectiveMode=snapshot?.pricing_mode||ticket.pricing_mode||(legacyVisend?"auto_per_unit":"admin_per_unit");
-        const autoRate=Number(snapshot?.pricing?.default_unit_price_idr ?? (legacyVisend?13:0));
-        const autoQuoteEnabled=snapshot
-          ? snapshot.ticket_rules?.auto_quote_on_claim!==false
-          : legacyVisend;
-        const allowDiscount=snapshot?.pricing?.allow_discount_code ?? legacyVisend;
+        // Only V2 tickets with a saved snapshot may use automatic pricing.
+        // Legacy Robux tickets retain the original Admin-set per-Robux price flow.
+        const effectiveMode=resolveTicketPricingMode(ticket,snapshot);
+        const autoRate=Number(snapshot?.pricing?.default_unit_price_idr || 0);
+        const autoQuoteEnabled=Boolean(snapshot && snapshot.ticket_rules?.auto_quote_on_claim!==false);
+        const allowDiscount=Boolean(snapshot?.pricing?.allow_discount_code);
         if(effectiveMode==="auto_per_unit" && autoQuoteEnabled && autoRate>0) {
           const calc=calculateServicePrice({
             pricingMode:"auto_per_unit",
