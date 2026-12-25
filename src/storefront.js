@@ -250,30 +250,63 @@ async function sendBuyerPriceConfirmation(env,ticket,total,discountPercent,disco
   });
 }
 
+function paymentPanelV2(title, body, ticketId, actions, imageUrl="") {
+  const children=[
+    {type:10,content:"## "+String(title||"Pembayaran").slice(0,200)},
+    {type:14,divider:true,spacing:1},
+    {type:10,content:String(body||"").slice(0,4000)}
+  ];
+  if(imageUrl) children.push({type:12,items:[{media:{url:imageUrl},description:"Gambar metode pembayaran"}]});
+  if(actions?.length) children.push({type:1,components:actions});
+  return [{type:17,accent_color:0x5865F2,components:children}];
+}
+
+function paymentMethodActions(ticketId) {
+  return [
+    {type:2,style:2,label:"Kembali ke Metode Pembayaran",custom_id:"storefront_payment_back:"+ticketId},
+    {type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"storefront_proof:"+ticketId}
+  ];
+}
+
+function paymentMethodRows(methods,ticketId) {
+  const rows=[];
+  for(let index=0;index<methods.length && index<25;index+=5) {
+    rows.push({type:1,components:methods.slice(index,index+5).map(method=>({
+      type:2,style:1,label:(String(method.icon||"").trim()+" "+String(method.label||method.name||"Metode")).trim().slice(0,80),
+      custom_id:"storefront_payment:"+String(method.id||"")+":"+ticketId
+    }))});
+  }
+  rows.push({type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"storefront_proof:"+ticketId}]});
+  return rows;
+}
+
 async function updatePaymentMethodPanel(env,interaction,method,ticketId) {
   const image=String(method.image||"");
   const name=String(method.name||method.label||"Metode pembayaran").slice(0,100);
-  const embed={title:name,description:String(method.instructions||"Ikuti instruksi pembayaran dari Admin.").slice(0,4000),color:0x5865F2,footer:{text:"Ticket #"+ticketId}};
-  const payload={content:"**Detail Pembayaran · "+name+"**",embeds:[embed],components:[{type:1,components:[
-    {type:2,style:2,label:"Kembali ke Metode Pembayaran",custom_id:"storefront_payment_back:"+ticketId},
-    {type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"storefront_proof:"+ticketId}
-  ]}],allowed_mentions:{parse:[]}};
+  const body="Ticket ID: #"+ticketId+"\\n\\n"+String(method.instructions||"Ikuti instruksi pembayaran dari Admin.").slice(0,3500);
+  const payload={
+    flags:32768,
+    content:null,
+    embeds:[],
+    components:paymentPanelV2(name,body,ticketId,paymentMethodActions(ticketId)),
+    allowed_mentions:{parse:[]}
+  };
   const path="/channels/"+interaction.channel_id+"/messages/"+interaction.message.id;
-  const dataUri=image.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+  const dataUri=image.match(/^data:(image\\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
   if(dataUri) {
     const mime=dataUri[1],ext=mime==="image/jpeg"?"jpg":mime.split("/")[1];
     const filename="payment-"+String(method.id||"method").replace(/[^a-zA-Z0-9_-]/g,"").slice(0,40)+"."+ext;
-    embed.image={url:"attachment://"+filename};
+    payload.components=paymentPanelV2(name,body,ticketId,paymentMethodActions(ticketId),"attachment://"+filename);
     const binary=atob(dataUri[2]),bytes=new Uint8Array(binary.length);
     for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
     const form=new FormData();
     form.append("payload_json",JSON.stringify({...payload,attachments:[{id:0,filename}]}));
     form.append("files[0]",new Blob([bytes],{type:mime}),filename);
     const response=await fetch("https://discord.com/api/v10"+path,{method:"PATCH",headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},body:form});
-    if(!response.ok) throw new Error("Discord payment panel image update failed: HTTP "+response.status+" "+(await response.text()).slice(0,300));
+    if(!response.ok) throw new Error("Discord Components V2 payment image update failed: HTTP "+response.status+" "+(await response.text()).slice(0,300));
     return response.json();
   }
-  if(/^https:\/\//i.test(image)) embed.image={url:image};
+  if(/^https:\\/\\//i.test(image)) payload.components=paymentPanelV2(name,body,ticketId,paymentMethodActions(ticketId),image);
   return sendDiscord(env,path,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)});
 }
 
@@ -283,45 +316,30 @@ async function restorePaymentMethodsPanel(env,interaction,ticket) {
   try { methods=JSON.parse(raw); if(!Array.isArray(methods)) methods=[]; } catch {}
   const intro=await setting(env,"payment_methods_intro","Silakan pilih metode pembayaran di bawah ini.");
   const after=await setting(env,"payment_after_text","Setelah membayar, kirim bukti pembayaran melalui tombol di bawah.");
-  const rows=[];
-  for(let index=0;index<methods.length;index+=5) rows.push({type:1,components:methods.slice(index,index+5).map(method=>({
-    type:2,style:1,label:(String(method.icon||"").trim()+" "+String(method.label||method.name||"Metode")).trim().slice(0,100),
-    custom_id:"storefront_payment:"+String(method.id||"")+":"+ticket.id
-  }))});
-  rows.push({type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"storefront_proof:"+ticket.id}]});
   const ui=await getUiConfig(env);
-  const payload={content:"**"+renderText(ui.texts.payment_panel_title,{order_id:ticket.id})+"**\nTicket ID: #"+ticket.id+"\nHarga disetujui. Total pembayaran: **"+rupiah(ticket.total_idr)+"**\n\n"+intro+"\n"+after,embeds:[],components:rows,allowed_mentions:{parse:[]}};
+  const body="Ticket ID: #"+ticket.id+"\\nTotal pembayaran: **"+rupiah(ticket.total_idr)+"**\\n\\n"+intro+"\\n"+after;
+  const payload={
+    flags:32768,content:null,embeds:[],
+    components:paymentPanelV2(renderText(ui.texts.payment_panel_title,{order_id:ticket.id}),body,ticket.id,paymentMethodRows(methods,ticket.id)),
+    allowed_mentions:{parse:[]}
+  };
   return sendDiscord(env,"/channels/"+interaction.channel_id+"/messages/"+interaction.message.id,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)});
 }
 
-async function showPaymentInstructions(env, interaction, ticket) {
+async function showPaymentInstructions(env,interaction,ticket) {
   const ui=await getUiConfig(env);
   const intro=await setting(env,"payment_methods_intro","Silakan pilih metode pembayaran di bawah ini.");
   const after=await setting(env,"payment_after_text","Setelah membayar, kirim bukti pembayaran melalui tombol di bawah.");
   const raw=await setting(env,"payment_methods_json","[]");
   let methods=[];
-  try { methods=JSON.parse(raw); if (!Array.isArray(methods)) methods=[]; } catch {}
-  const rows=[];
-  for (let index=0;index<methods.length;index+=5) {
-    rows.push({
-      type:1,
-      components:methods.slice(index,index+5).map(method=>({
-        type:2,
-        style:1,
-        label:(String(method.icon||"").trim()+" "+String(method.label || method.name || "Metode")).trim().slice(0,100),
-        custom_id:"storefront_payment:"+String(method.id || "")+":"+ticket.id
-      }))
-    });
-  }
-  rows.push({type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"storefront_proof:"+ticket.id}]});
-  await sendDiscord(env,"/channels/"+interaction.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
-    method:"POST",
-    body:JSON.stringify({
-      content:"**"+renderText(ui.texts.payment_panel_title,{order_id:ticket.id})+"**\nPembeli: <@"+ticket.buyer_id+">\nTicket ID: #"+ticket.id+"\nHarga disetujui. Total pembayaran: **"+rupiah(ticket.total_idr)+"**\n\n"+intro+"\n"+after,
-      components:rows,
-      allowed_mentions:{parse:[]}
-    })
-  });
+  try { methods=JSON.parse(raw); if(!Array.isArray(methods)) methods=[]; } catch {}
+  const body="Pembeli: <@"+ticket.buyer_id+">\\nTicket ID: #"+ticket.id+"\\nHarga disetujui. Total pembayaran: **"+rupiah(ticket.total_idr)+"**\\n\\n"+intro+"\\n"+after;
+  const payload={
+    flags:32768,
+    components:paymentPanelV2(renderText(ui.texts.payment_panel_title,{order_id:ticket.id}),body,ticket.id,paymentMethodRows(methods,ticket.id)),
+    allowed_mentions:{parse:[]}
+  };
+  await sendDiscord(env,"/channels/"+interaction.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
 }
 
 async function rollbackBuyerConfirmation(env,ticket) {
