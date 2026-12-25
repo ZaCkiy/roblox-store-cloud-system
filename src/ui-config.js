@@ -9,6 +9,7 @@ export const BUTTON_DEFINITIONS = [
   ["star_4","★ 4","storefront_rate:4:"],["star_5","★ 5","storefront_rate:5:"]
 ].map(([key,label,match])=>({key,label,icon:"",match,group:key.startsWith("menu_")?"Main Menu":key.startsWith("star_")||key==="review_open"?"Rating":"Proses Pesanan"}));
 export const TEXT_DEFINITIONS = [
+  {key:"main_menu_disabled_notice",label:"Pesan Main Menu nonaktif",defaultValue:"Free usage ran out. Get Premium for more usage.",maxLength:500},
   {key:"claim_panel_title",label:"Judul panel Claim",defaultValue:"Panel Tiket Tersedia — Admin Claim",maxLength:150},
   {key:"claim_panel_body",label:"Deskripsi panel Claim",defaultValue:"Antrean tiket yang menunggu diproses: {count}.",maxLength:1000},
   {key:"welcome_thread_body",label:"Pesan pembuka tiket",defaultValue:"{buyer}, tiket kamu telah di-claim oleh {admin}.\nID Pesanan: #{order_id}\nLayanan: {service}\nUsername Roblox: {roblox_username}",maxLength:1500},
