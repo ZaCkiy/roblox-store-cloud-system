@@ -13,7 +13,8 @@ import {
   getTicketSnapshot,
   resolveTicketPricingMode,
   logPriceOffer,
-  logTicketActivity
+  logTicketActivity,
+  buildTicketProofSummary
 } from "./services-v2.js";
 
 async function sendDiscord(env,path,token,options={}) {
@@ -546,13 +547,7 @@ async function sendProofToOwner(env, ticket, attachment, bytes) {
   const savedFields=await env.DB.prepare(
     "SELECT label_snapshot,value_text FROM ticket_field_values WHERE ticket_id=? ORDER BY id ASC"
   ).bind(ticket.id).all().catch(()=>({results:[]}));
-  const detail=(savedFields.results||[])
-    .map(field=>"**"+String(field.label_snapshot||"Detail").slice(0,80)+"**: "+String(field.value_text||"").slice(0,180))
-    .join("\n").slice(0,1024)
-    || (ticket.ticket_type==="robux"
-      ? Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux"
-      : String(ticket.item_name||"Limited Item")+" × "+Number(ticket.quantity||1));
-  const serviceLabel=String(ticket.service_name_snapshot||(ticket.ticket_type==="robux"?"Robux Visend":"Limited Item")).slice(0,100);
+  const {serviceLabel,detail}=buildTicketProofSummary(ticket,savedFields.results||[]);
   const fields=[
     {name:"Pembeli",value:"<@"+ticket.buyer_id+">",inline:true},
     {name:"Layanan",value:serviceLabel,inline:true},
