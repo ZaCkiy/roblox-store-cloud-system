@@ -34,6 +34,7 @@ function cookieHeader(value, maxAge=43200) {
   return `rscs_session=${encodeURIComponent(value)}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${maxAge}`;
 }
 async function adminApi(request, env, url) {
+  if (url.pathname === "/api/environment" && request.method === "GET") return json({environment:env.APP_ENV || "production"});
   if (url.pathname === "/api/login" && request.method === "POST") {
     const body = await request.json().catch(()=>({}));
     if (!env.ADMIN_SESSION_SECRET) return json({ error: "Konfigurasi sesi server belum lengkap." }, 500);
@@ -500,6 +501,7 @@ async function handleDiscord(request, env, ctx) {
   if (!await verifyDiscordRequest(request, raw, env.DISCORD_PUBLIC_KEY)) return new Response("Invalid signature",{status:401});
   const interaction = JSON.parse(raw);
   if (interaction.type === 1) return json({type:1});
+  if (env.APP_ENV === "staging" && (!env.DISCORD_GUILD_ID || interaction.guild_id !== env.DISCORD_GUILD_ID)) return json({type:4,data:{content:"Bot staging hanya aktif di server pengujian yang dikonfigurasi.",flags:64,allowed_mentions:{parse:[]}}});
   const storefrontResponse = await handleStorefrontInteraction(env, interaction, ctx);
   if (storefrontResponse) return storefrontResponse;
   const purchaseResponse = await handlePurchaseInteraction(env, interaction, ctx);
