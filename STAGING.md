@@ -40,7 +40,7 @@ Configure this variable on the staging Worker:
 - `DISCORD_GUILD_ID` (test server only)
 - `ADMIN_DISCORD_IDS` (comma-separated test admin IDs)
 
-Set the Discord Interactions Endpoint URL to the staging Worker endpoint `/api/discord/interactions` after the staging Worker is deployed. Invite only the staging bot to the test server. Configure test-only channels and roles in the staging Control Panel.
+Set the Discord Interactions Endpoint URL to the staging Worker endpoint `/discord/interactions` after the staging Worker is deployed. Invite only the staging bot to the test server. Configure test-only channels and roles in the staging Control Panel.
 
 ## Test boundary
 
