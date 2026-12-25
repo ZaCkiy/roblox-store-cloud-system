@@ -495,6 +495,7 @@ export async function saveCategoryFields(env, slug, fields) {
     seen.add(fieldKey);
     const label = String(f.label || "").trim();
     if (!label || label.length > 80) throw new Error("Label field wajib diisi (maks. 80 karakter).");
+    if (f.field_type === "file") throw new Error("Field upload file belum didukung Discord Modal. Gunakan field link HTTPS sampai komponen upload tersedia.");
     const fieldType = FIELD_TYPES.includes(f.field_type) ? f.field_type : "short_text";
     const placeholder = String(f.placeholder || "").trim().slice(0, 100);
     const required = f.required === false || f.required === 0 || f.required === "0" ? 0 : 1;
@@ -558,7 +559,7 @@ export async function reorderCategories(env, slugs) {
 // ============================================================================
 
 export function buildModalRowsForStep(fields, step = 1) {
-  const active = (fields || []).filter(f => Number(f.enabled) !== 0 && f.field_type !== "file");
+  const active = (fields || []).filter(f => Number(f.enabled) !== 0);
   const start = (step - 1) * 5;
   const chunk = active.slice(start, start + 5);
   const hasMore = active.length > start + 5;
@@ -567,7 +568,7 @@ export function buildModalRowsForStep(fields, step = 1) {
     const isSelect = f.field_type === "select";
     const options = Array.isArray(f.options) ? f.options : [];
     const hint = isSelect && options.length
-      ? ("Pilihan: " + options.join(" / ")).slice(0, 100)
+      ? ("Ketik salah satu: " + options.join(" / ")).slice(0, 100)
       : String(f.placeholder || "").slice(0, 100);
     const minLen = f.required ? (f.field_type === "number" ? 1 : Math.max(1, Math.min(4000, Math.round(Number(f.min_val || 1))))) : 0;
     const maxLen = f.field_type === "number"
@@ -594,7 +595,11 @@ export function validateFieldAnswers(fields, rawAnswers, pricing = {}) {
   const errors = [];
   const cleaned = {};
   for (const f of fields || []) {
-    if (Number(f.enabled) === 0 || f.field_type === "file") continue;
+    if (Number(f.enabled) === 0) continue;
+    if (f.field_type === "file") {
+      errors.push(`${f.label || f.field_key} menggunakan upload file yang belum didukung. Hubungi Admin untuk mengubah field ini menjadi link.`);
+      continue;
+    }
     const raw = String(rawAnswers?.[f.field_key] ?? "").trim();
     const label = f.label || f.field_key;
     if (!raw) {
