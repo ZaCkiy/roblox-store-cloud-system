@@ -16,6 +16,7 @@ $("password").addEventListener("keydown",e=>{if(e.key==="Enter")window.login()})
 let clicked=null,pending=0,failed=false,timer;
 document.addEventListener("click",e=>{clicked=e.target.closest("button")},true);
 const realFetch=window.fetch;
+realFetch("/api/environment").then(r=>r.ok?r.json():null).then(data=>{if(data?.environment==="staging"){const badge=$("environmentBadge");if(badge){badge.hidden=false;badge.textContent="STAGING · TEST ONLY"}}}).catch(()=>{});
 window.fetch=async(...args)=>{
  const button=clicked;clicked=null;pending++;failed=false;bar.classList.add("on");button?.setAttribute("aria-busy","true");
  try{const r=await realFetch(...args);failed=!r.ok;return r}
