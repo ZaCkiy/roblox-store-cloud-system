@@ -1106,7 +1106,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
 
   if (type===3 && (customId.startsWith("storefront_paid:") || customId.startsWith("storefront_failed:"))) {
     const id=customId.split(":")[1];
-    if (!await isOwner(env,userId) && !await isAdmin(env,userId)) return reply("Hanya Admin atau Owner yang dapat memutuskan pembayaran.");
+    if (!await isOwner(env,userId)) return reply("Hanya Owner yang dapat memutuskan pembayaran.");
     const success=customId.startsWith("storefront_paid:");
     const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND status='proof_submitted'").bind(id).first();
     if (!ticket) return reply("Tiket sudah diproses atau tidak ditemukan.");
@@ -1127,16 +1127,6 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
       method:"POST",body:JSON.stringify({content:notice,allowed_mentions:{parse:[]}})
     }).catch(error=>console.error("Could not notify storefront thread",error));
-    if (success) {
-      try {
-        await notifyBuyerForReview(env,ticket);
-      } catch (error) {
-        console.error("Storefront thread rating prompt failed",error);
-        await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
-          method:"POST",body:JSON.stringify({content:"Pembayaran telah diterima. Bot gagal mengirim tombol rating. Hubungi Admin untuk bantuan."})
-        }).catch(()=>{});
-      }
-    }
     return Response.json({type:4,data:{
       content:"Keputusan pembayaran tersimpan untuk tiket #"+id+". Gunakan tombol Close Tiket pada Panel Admin di private thread Admin Claim Channel untuk menutup Thread pembeli.",
       flags:64,
@@ -1250,18 +1240,42 @@ async function executeCloseTicket(env, interaction, ctx, id, userId) {
   await logTicketActivity(env,id,userId,"admin","ticket_closed",{previous_status:ticket.status});
   const channelId=ticket.ticket_channel_id;
   ctx.waitUntil((async()=>{
+    const ratingKey="ticket_rating_prompt:"+id;
     try {
+      if(ticket.status==="completed") {
+        const reservation=await env.DB.prepare("INSERT OR IGNORE INTO settings(key,value,updated_at) VALUES(?, 'sending', CURRENT_TIMESTAMP)").bind(ratingKey).run();
+        if(Number(reservation.meta?.changes||0)===1) {
+          try {
+            await notifyBuyerForReview(env,ticket);
+            await env.DB.prepare("UPDATE settings SET value='sent',updated_at=CURRENT_TIMESTAMP WHERE key=?").bind(ratingKey).run();
+          } catch(error) {
+            await env.DB.prepare("DELETE FROM settings WHERE key=? AND value='sending'").bind(ratingKey).run().catch(()=>{});
+            console.error("Post-close rating prompt failed",error);
+          }
+        }
+      }
       await sendDiscord(env,"/channels/"+channelId,env.DISCORD_BOT_TOKEN,{method:"DELETE"});
       const adminPanelThread=await setting(env,"admin_ticket_panel_thread:"+id,"");
-      if(adminPanelThread) await sendDiscord(env,"/channels/"+adminPanelThread,env.DISCORD_BOT_TOKEN,{method:"DELETE"}).catch(error=>console.error("Admin panel thread cleanup failed",error));
-      await env.DB.batch([
+      let adminPanelDeleted=!adminPanelThread;
+      if(adminPanelThread) {
+        try {
+          await sendDiscord(env,"/channels/"+adminPanelThread,env.DISCORD_BOT_TOKEN,{method:"DELETE"});
+          adminPanelDeleted=true;
+        } catch(error) {
+          if(error.status===404) adminPanelDeleted=true;
+          else console.error("Admin panel thread cleanup failed; reference retained for recovery",error);
+        }
+      }
+      if(adminPanelDeleted) await env.DB.batch([
         env.DB.prepare("DELETE FROM settings WHERE key=?").bind("admin_ticket_panel_thread:"+id),
         env.DB.prepare("DELETE FROM settings WHERE key=?").bind("admin_ticket_panel_message:"+id)
       ]);
-      await followup(env,interaction,{content:"Tiket #"+id+" berhasil ditutup. Thread pembeli dan private thread panel Admin telah dihapus."});
+      await followup(env,interaction,{content:adminPanelDeleted
+        ? "Tiket #"+id+" berhasil ditutup. Thread pembeli dan private thread panel Admin telah dihapus."
+        : "Thread pembeli berhasil dihapus. Private thread Admin gagal dihapus dan referensinya disimpan agar dapat dipulihkan. Periksa izin Manage Threads bot."});
     } catch(error) {
       console.error("Storefront thread deletion failed",error);
-      await followup(env,interaction,{content:"Status tiket sudah ditutup, tetapi thread gagal dihapus. Periksa izin Manage Threads bot. Detail: "+String(error.message||"Discord API error").slice(0,180)});
+      await followup(env,interaction,{content:"Status tiket sudah ditutup, tetapi proses penghapusan thread belum lengkap. Referensi thread dipertahankan untuk pemulihan. Periksa izin Manage Threads bot. Detail: "+String(error.message||"Discord API error").slice(0,180)});
     }
   })());
   return Response.json({type:5,data:{flags:64}});
