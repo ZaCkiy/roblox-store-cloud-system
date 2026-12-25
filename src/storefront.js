@@ -456,37 +456,69 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
   if (type===3 && customId.startsWith("storefront_claim:")) {
     const id=customId.slice("storefront_claim:".length);
     if (!await isAdmin(env,userId)) return reply("Hanya Admin terdaftar yang dapat Claim tiket.");
-    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND status='awaiting_claim'").bind(id).first();
-    if (!ticket) return reply("Tiket tidak ditemukan.");
-    const check=await coupon(env,ticket.discount_code);
-    if (!check.ok) return reply(check.error+" Minta pembeli membuat tiket baru tanpa kode tersebut.");
-    const subtotal=0;
-    const discount=0;
-    const total=0;
-    const nextStatus="awaiting_price";
-    const claimed=await env.DB.prepare(
-      "UPDATE storefront_tickets SET claimed_by=?,claimed_at=CURRENT_TIMESTAMP,status=?,subtotal_idr=?,code_discount_percent=?,code_discount_idr=?,total_idr=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND claimed_by IS NULL AND status='awaiting_claim'"
-    ).bind(userId,nextStatus,subtotal,check.percent,discount,total,id).run();
-    if (Number(claimed.meta?.changes || 0)!==1) return reply("Tiket sudah di-Claim Admin lain atau sudah diproses.");
 
-    if(interaction.message?.id && interaction.channel_id) {
-      await sendDiscord(env,"/channels/"+interaction.channel_id+"/messages/"+interaction.message.id,env.DISCORD_BOT_TOKEN,{method:"DELETE"})
-        .catch(error=>{if(error.status!==404)console.error("Claim message deletion failed",error)});
-    }
-    await env.DB.prepare("DELETE FROM settings WHERE key=?").bind("claim_ticket_message:"+id).run();
-    await refreshClaimPanel(env).catch(error=>console.error("Claim panel refresh failed",error));
-    const ui=await getUiConfig(env);
-    await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
-      method:"POST",body:JSON.stringify({content:renderText(ui.texts.welcome_thread_body,{buyer:"<@"+ticket.buyer_id+">",admin:"<@"+userId+">",order_id:id,service:ticket.ticket_type==="robux"?"Robux":"Limited Item",roblox_username:ticket.roblox_username}),allowed_mentions:{parse:[]}})
-    });
+    // Acknowledge the interaction immediately. Claim processing performs several
+    // Discord API calls and can exceed Discord's 3-second initial response limit.
+    ctx.waitUntil((async()=>{
+      try {
+        const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND status='awaiting_claim'").bind(id).first();
+        if (!ticket) {
+          await followup(env,interaction,{content:"Tiket tidak ditemukan atau sudah di-Claim Admin lain.",flags:64});
+          return;
+        }
+        const check=await coupon(env,ticket.discount_code);
+        if (!check.ok) {
+          await followup(env,interaction,{content:check.error+" Minta pembeli membuat tiket baru tanpa kode tersebut.",flags:64});
+          return;
+        }
+        const nextStatus="awaiting_price";
+        const claimed=await env.DB.prepare(
+          "UPDATE storefront_tickets SET claimed_by=?,claimed_at=CURRENT_TIMESTAMP,status=?,subtotal_idr=0,code_discount_percent=?,code_discount_idr=0,total_idr=0,updated_at=CURRENT_TIMESTAMP WHERE id=? AND claimed_by IS NULL AND status='awaiting_claim'"
+        ).bind(userId,nextStatus,check.percent,id).run();
+        if (Number(claimed.meta?.changes || 0)!==1) {
+          await followup(env,interaction,{content:"Tiket sudah di-Claim Admin lain atau sudah diproses.",flags:64});
+          return;
+        }
 
-    const productLabel=ticket.ticket_type==="robux"?"Robux":"Limited Item";
-    return Response.json({type:4,data:{
-      content:"Tiket #"+id+" berhasil di-Claim. Panel penetapan harga hanya terlihat oleh kamu.",
-      flags:64,
-      components:[{type:1,components:[{type:2,style:1,label:"Tetapkan Harga "+productLabel,custom_id:"storefront_set_price:"+id}]}],
-      allowed_mentions:{parse:[]}
-    }});
+        if(interaction.message?.id && interaction.channel_id) {
+          await sendDiscord(env,"/channels/"+interaction.channel_id+"/messages/"+interaction.message.id,env.DISCORD_BOT_TOKEN,{method:"DELETE"})
+            .catch(error=>{if(error.status!==404)console.error("Claim message deletion failed",error)});
+        }
+        await env.DB.prepare("DELETE FROM settings WHERE key=?").bind("claim_ticket_message:"+id).run();
+        await refreshClaimPanel(env).catch(error=>console.error("Claim panel refresh failed",error));
+
+        const ui=await getUiConfig(env);
+        await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
+          method:"POST",
+          body:JSON.stringify({
+            content:renderText(ui.texts.welcome_thread_body,{
+              buyer:"**<@"+ticket.buyer_id+">**",
+              admin:"**<@"+userId+">**",
+              order_id:id,
+              service:ticket.ticket_type==="robux"?"Robux":"Limited Item",
+              roblox_username:ticket.roblox_username
+            }),
+            allowed_mentions:{parse:[]}
+          })
+        });
+
+        const productLabel=ticket.ticket_type==="robux"?"Robux":"Limited Item";
+        await followup(env,interaction,{
+          content:"Tiket #"+id+" berhasil di-Claim. Panel penetapan harga ini hanya terlihat oleh kamu sebagai Admin yang melakukan Claim.",
+          flags:64,
+          components:[{type:1,components:[{type:2,style:1,label:"Tetapkan Harga "+productLabel,custom_id:"storefront_set_price:"+id}]}],
+          allowed_mentions:{parse:[]}
+        });
+      } catch(error) {
+        console.error("Storefront claim processing failed",error);
+        await followup(env,interaction,{
+          content:"Tiket berhasil/ sedang diproses, tetapi panel penetapan harga gagal ditampilkan. Hubungi Owner dengan ID tiket #"+id+".",
+          flags:64
+        }).catch(followupError=>console.error("Claim error follow-up failed",followupError));
+      }
+    })());
+
+    return Response.json({type:5,data:{flags:64}});
   }
 
   if (type===3 && customId.startsWith("storefront_set_price:")) {
