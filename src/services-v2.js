@@ -857,26 +857,24 @@ export function buildConfigSnapshot(category) {
 }
 
 export async function saveTicketSnapshotAndFields(env, ticketId, category, answers) {
-  try {
-    const snapshot = buildConfigSnapshot(category);
-    const stmts = [
+  const snapshot = buildConfigSnapshot(category);
+  const stmts = [
+    env.DB.prepare(
+      "INSERT INTO ticket_config_snapshots(ticket_id,category_slug,category_name,pricing_mode,snapshot_json) VALUES(?,?,?,?,?)"
+    ).bind(ticketId, category.slug, category.name, category.pricing_mode, JSON.stringify(snapshot))
+  ];
+  for (const f of category.fields || []) {
+    const value = answers?.[f.field_key];
+    if (value === undefined || value === null || String(value) === "") continue;
+    stmts.push(
       env.DB.prepare(
-        "INSERT OR REPLACE INTO ticket_config_snapshots(ticket_id,category_slug,category_name,pricing_mode,snapshot_json) VALUES(?,?,?,?,?)"
-      ).bind(ticketId, category.slug, category.name, category.pricing_mode, JSON.stringify(snapshot))
-    ];
-    for (const f of category.fields || []) {
-      const value = answers?.[f.field_key];
-      if (value === undefined || value === null || String(value) === "") continue;
-      stmts.push(
-        env.DB.prepare(
-          "INSERT INTO ticket_field_values(ticket_id,field_key,label_snapshot,field_type,value_text) VALUES(?,?,?,?,?)"
-        ).bind(ticketId, f.field_key, f.label || f.field_key, f.field_type || "short_text", String(value).slice(0, 2000))
-      );
-    }
-    await env.DB.batch(stmts);
-  } catch (error) {
-    console.warn("saveTicketSnapshotAndFields skipped:", error?.message || error);
+        "INSERT INTO ticket_field_values(ticket_id,field_key,label_snapshot,field_type,value_text) VALUES(?,?,?,?,?)"
+      ).bind(ticketId, f.field_key, f.label || f.field_key, f.field_type || "short_text", String(value).slice(0, 2000))
+    );
   }
+  // A ticket without its configuration snapshot is not safe to process.
+  // Let the caller roll back ticket creation instead of silently continuing.
+  await env.DB.batch(stmts);
 }
 
 export async function getTicketSnapshot(env, ticketId) {
