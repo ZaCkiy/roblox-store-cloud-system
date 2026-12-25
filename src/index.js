@@ -90,7 +90,7 @@ async function adminApi(request, env, url) {
     const channelKeys = ["dashboard_channel_id","ticket_channel_id","buyer_list_channel_id"];
     for (const key of channelKeys) if (b[key] !== undefined && String(b[key]).trim() !== "" && !/^\d{15,22}$/.test(String(b[key]).trim())) return json({error:key+" harus berupa Discord Channel ID yang valid."},400);
     if (b.top_buyer_limit !== undefined && (!Number.isInteger(Number(b.top_buyer_limit)) || Number(b.top_buyer_limit)<1 || Number(b.top_buyer_limit)>25)) return json({error:"Batas Top Buyer harus 1 sampai 25."},400);
-    if (b.owner_discord_id !== undefined && String(b.owner_discord_id).trim() !== "" && !/^\\d{15,22}$/.test(String(b.owner_discord_id).trim())) return json({error:"Owner Discord User ID harus berupa ID Discord 15-22 digit."},400);
+    if (b.owner_discord_id !== undefined && String(b.owner_discord_id).trim() !== "" && !/^\d{15,22}$/.test(String(b.owner_discord_id).trim())) return json({error:"Owner Discord User ID harus berupa ID Discord 15-22 digit."},400);
     if (b.dashboard_color !== undefined && !/^(#)?[0-9a-fA-F]{6}$/.test(String(b.dashboard_color))) return json({error:"Warna dashboard harus format hex 6 digit."},400);
     if (b.operational_status !== undefined && !["OPEN","CLOSED","BREAK"].includes(String(b.operational_status))) return json({error:"Status toko tidak valid."},400);
     for (const key of ["store_name","dashboard_title"]) if (b[key] !== undefined && String(b[key]).length>100) return json({error:key+" maksimal 100 karakter."},400);
