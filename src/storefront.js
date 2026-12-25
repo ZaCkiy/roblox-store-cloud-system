@@ -35,7 +35,7 @@ function modal(customId, title, fields) {
           custom_id:field.id,
           label:field.label,
           style:field.paragraph ? 2 : 1,
-          min_length:field.min || 1,
+          min_length:field.min ?? (field.required === false ? 0 : 1),
           max_length:field.max || 100,
           required:field.required !== false,
           placeholder:field.placeholder || ""
