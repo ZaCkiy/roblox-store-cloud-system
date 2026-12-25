@@ -86,6 +86,33 @@ async function adminThreadMembers(env) {
   return [...ids].filter(id=>/^[0-9]{15,22}$/.test(id));
 }
 
+async function refreshClaimPanel(env) {
+  const channelId=await setting(env,"ticket_channel_id");
+  if(!/^[0-9]{15,22}$/.test(channelId)) return;
+  const result=await env.DB.prepare("SELECT id,buyer_name,ticket_type,item_name,quantity,robux_amount FROM storefront_tickets WHERE status='awaiting_claim' ORDER BY created_at ASC LIMIT 25").all();
+  const tickets=result.results||[];
+  const ui=await getUiConfig(env);
+  const components=[];
+  for(let i=0;i<tickets.length;i+=5) components.push({type:1,components:tickets.slice(i,i+5).map(ticket=>({
+    type:2,style:3,label:(ui.buttons.claim_button?.label||"Claim Tiket").slice(0,80),custom_id:"storefront_claim:"+ticket.id
+  }))});
+  const count=tickets.length;
+  const lines=tickets.map((ticket,index)=>(index+1)+". #"+ticket.id+" · "+(ticket.buyer_name||"Buyer")+" · "+(ticket.ticket_type==="robux"?Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux":ticket.item_name+" × "+ticket.quantity));
+  const content=renderText(ui.texts.claim_panel_title,{count})+"\n"+renderText(ui.texts.claim_panel_body,{count})+(lines.length?"\n\n"+lines.join("\n"):"\n\nTidak ada tiket yang menunggu Claim.");
+  const payload={content:content.slice(0,1900),components,allowed_mentions:{parse:[]}};
+  const oldId=await setting(env,"claim_panel_message_id","");
+  let message;
+  if(oldId) {
+    try { message=await sendDiscord(env,"/channels/"+channelId+"/messages/"+oldId,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)}); }
+    catch(error) { if(error.status!==404) throw error; }
+  }
+  if(!message) {
+    message=await sendDiscord(env,"/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
+    await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('claim_panel_message_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(message.id).run();
+  }
+  return message;
+}
+
 async function createTicket(env, interaction, type, data) {
   const user=interaction.member?.user || interaction.user || {};
   if (!/^[0-9]{15,22}$/.test(String(user.id || ""))) throw new Error("Discord User ID pembeli tidak valid.");
@@ -120,12 +147,9 @@ async function createTicket(env, interaction, type, data) {
       : "Item: **"+item+"**\nJumlah: **"+data.quantity+"**\nHarga satuan akan ditentukan Admin.";
     await sendDiscord(env,"/channels/"+thread.id+"/messages",env.DISCORD_BOT_TOKEN,{
       method:"POST",
-      body:JSON.stringify({
-        content:"<@"+user.id+"> tiket **#"+id+"** berhasil dibuat.\nUsername Roblox: **"+data.roblox_username+"**\n"+summary+"\nKode diskon: **"+(data.discount_code || "Tidak ada")+"**\n\nAdmin dapat mengambil tiket melalui tombol Claim. Setelah harga disetujui, pembeli dapat melanjutkan pembayaran.",
-        components:[{type:1,components:[{type:2,style:3,label:"Claim Tiket",custom_id:"storefront_claim:"+id}]}],
-        allowed_mentions:{parse:[]}
-      })
+      body:JSON.stringify({content:"<@"+user.id+"> tiket **#"+id+"** berhasil dibuat.\nUsername Roblox: **"+data.roblox_username+"**\n"+summary+"\nKode diskon: **"+(data.discount_code || "Tidak ada")+"**\n\nAdmin akan mengambil tiket melalui Claim Panel.",allowed_mentions:{parse:[]}})
     });
+    await refreshClaimPanel(env);
     return {id,channel:thread.id};
   } catch (error) {
     await env.DB.prepare("DELETE FROM storefront_tickets WHERE id=?").bind(id).run().catch(()=>{});
@@ -136,7 +160,7 @@ async function createTicket(env, interaction, type, data) {
 
 async function sendPriceQuote(env, channelId, ticket, total, discountPercent, discountAmount) {
   const ui=await getUiConfig(env);
-  const lines=["**"+renderText(ui.texts.set_price_panel_title,{order_id:ticket.id})+"**"];
+  const lines=["**"+renderText(ui.texts.set_price_panel_title,{order_id:ticket.id})+"**",renderText(ui.texts.set_price_panel_body,{order_id:ticket.id,item_name:ticket.item_name,quantity:ticket.quantity,discount_code:ticket.discount_code||"Tidak ada",discount_percent:discountPercent})];
   if (ticket.ticket_type==="robux") lines.push("Jumlah Robux: **"+Number(ticket.robux_amount).toLocaleString("id-ID")+"**");
   else lines.push("Item: **"+ticket.item_name+" × "+ticket.quantity+"**");
   lines.push("Subtotal: "+rupiah(ticket.subtotal_idr));
@@ -355,7 +379,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
   if (type===3 && customId.startsWith("storefront_claim:")) {
     const id=customId.slice("storefront_claim:".length);
     if (!await isAdmin(env,userId)) return reply("Hanya Admin terdaftar yang dapat Claim tiket.");
-    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND ticket_channel_id=?").bind(id,interaction.channel_id).first();
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND status='awaiting_claim'").bind(id).first();
     if (!ticket) return reply("Tiket tidak ditemukan.");
     const check=await coupon(env,ticket.discount_code);
     if (!check.ok) return reply(check.error+" Minta pembeli membuat tiket baru tanpa kode tersebut.");
@@ -364,13 +388,15 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     const total=subtotal-discount;
     const nextStatus=ticket.ticket_type==="limited_item" ? "awaiting_price" : "awaiting_buyer_confirmation";
     const claimed=await env.DB.prepare(
-      "UPDATE storefront_tickets SET claimed_by=?,claimed_at=CURRENT_TIMESTAMP,status=?,subtotal_idr=?,code_discount_percent=?,code_discount_idr=?,total_idr=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND ticket_channel_id=? AND claimed_by IS NULL AND status='awaiting_claim'"
-    ).bind(userId,nextStatus,subtotal,check.percent,discount,total,id,interaction.channel_id).run();
+      "UPDATE storefront_tickets SET claimed_by=?,claimed_at=CURRENT_TIMESTAMP,status=?,subtotal_idr=?,code_discount_percent=?,code_discount_idr=?,total_idr=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND claimed_by IS NULL AND status='awaiting_claim'"
+    ).bind(userId,nextStatus,subtotal,check.percent,discount,total,id).run();
     if (Number(claimed.meta?.changes || 0)!==1) return reply("Tiket sudah di-Claim Admin lain atau sudah diproses.");
 
-    await sendDiscord(env,"/channels/"+interaction.channel_id+"/messages/"+interaction.message.id,env.DISCORD_BOT_TOKEN,{
-      method:"PATCH",body:JSON.stringify({components:[]})
-    }).catch(error=>console.error("Could not disable claim button",error));
+    await refreshClaimPanel(env).catch(error=>console.error("Claim panel refresh failed",error));
+    const ui=await getUiConfig(env);
+    await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
+      method:"POST",body:JSON.stringify({content:renderText(ui.texts.welcome_thread_body,{buyer:"<@"+ticket.buyer_id+">",admin:"<@"+userId+">",order_id:id,service:ticket.ticket_type==="robux"?"Robux":"Limited Item",roblox_username:ticket.roblox_username}),allowed_mentions:{parse:[]}})
+    });
 
     if (ticket.ticket_type==="limited_item") {
       await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
