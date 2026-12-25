@@ -68,7 +68,7 @@ export async function createButtonRenderer(env) {
   return {config,button:render,components};
 }
 export async function applyButtonConfig(env,payload) {
-  if(!payload||!Array.isArray(payload.components))return payload;
+  if(!payload||!Array.isArray(payload.components)||!payload.components.length)return payload;
   const renderer=await createButtonRenderer(env);
   return {...payload,components:await renderer.components(payload.components)};
 }
