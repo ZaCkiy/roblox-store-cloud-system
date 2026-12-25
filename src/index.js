@@ -235,10 +235,10 @@ async function adminApi(request, env, url) {
     if(!Array.isArray(b.methods)||b.methods.length>20)return json({error:"Metode pembayaran maksimal 20 item."},400);
     const seen=new Set(),methods=[];
     for(const item of b.methods){
-      const id=String(item?.id||"").trim(),name=String(item?.name||"").trim(),label=String(item?.label||"").trim(),instructions=String(item?.instructions||""),image=String(item?.image||"");
-      if(!/^[A-Za-z0-9_-]{1,48}$/.test(id)||seen.has(id)||!name||name.length>60||label.length>80||instructions.length>1500)return json({error:"Data metode pembayaran tidak valid."},400);
+      const id=String(item?.id||"").trim(),name=String(item?.name||"").trim(),label=String(item?.label||"").trim(),icon=String(item?.icon||"").trim(),instructions=String(item?.instructions||""),image=String(item?.image||"");
+      if(!/^[A-Za-z0-9_-]{1,48}$/.test(id)||seen.has(id)||!name||name.length>60||label.length>80||icon.length>100||instructions.length>1500)return json({error:"Data metode pembayaran tidak valid."},400);
       if(image&&(image.length>700000||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(image)))return json({error:"Gambar harus PNG, JPG, atau WebP maksimal 500 KB."},400);
-      seen.add(id);methods.push({id,name,label,instructions,image});
+      seen.add(id);methods.push({id,name,label,icon,instructions,image});
     }
     await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('payment_methods_json',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(JSON.stringify(methods)).run();
     return json({ok:true,count:methods.length});
