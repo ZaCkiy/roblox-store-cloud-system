@@ -82,7 +82,7 @@ export async function upsertDashboard(env, payload) {
 export async function upsertStorefrontMenu(env) {
   const read = async key => (await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(key).first())?.value || "";
   const channelId = await read("ticket_channel_id");
-  if (!/^\\d{15,22}$/.test(channelId)) throw new Error("Ticket Channel ID belum dikonfigurasi.");
+  if (!/^[0-9]{15,22}$/.test(channelId)) throw new Error("Ticket Channel ID belum dikonfigurasi.");
   const title = (await read("storefront_menu_title")) || "Pilih layanan yang ingin dibeli";
   const description = (await read("storefront_menu_description")) || "Pilih layanan di bawah ini untuk memulai pesanan.";
   const banner = await read("storefront_menu_banner");
