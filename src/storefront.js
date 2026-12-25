@@ -596,7 +596,7 @@ async function notifyBuyerForReview(env, ticket) {
       await sendDiscord(env,"/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{
         method:"POST",body:JSON.stringify(payload)
       });
-      return;
+      return "dm";
     } catch(error) {
       console.warn("DM rating failed, falling back to thread:",error?.message||error);
     }
@@ -604,6 +604,7 @@ async function notifyBuyerForReview(env, ticket) {
   await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
     method:"POST",body:JSON.stringify(payload)
   });
+  return "thread";
 }
 
 export async function syncStorefrontMenu(env) {
@@ -1226,6 +1227,11 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
       });
       await env.DB.prepare("UPDATE storefront_reviews SET published_message_id=? WHERE ticket_id=?").bind(message.id,id).run();
     }
+    if(await setting(env,"ticket_rating_prompt:"+id,"")==="thread") {
+      await sendDiscord(env,"/channels/"+ticket.ticket_channel_id,env.DISCORD_BOT_TOKEN,{method:"DELETE"})
+        .catch(error=>{if(error.status!==404) console.error("Rated buyer thread cleanup failed",error)});
+      await env.DB.prepare("UPDATE settings SET value='rated',updated_at=CURRENT_TIMESTAMP WHERE key=?").bind("ticket_rating_prompt:"+id).run();
+    }
     return reply("Terima kasih! Rating kamu tersimpan.");
   }
 
@@ -1248,15 +1254,17 @@ async function executeCloseTicket(env, interaction, ctx, id, userId) {
         const reservation=await env.DB.prepare("INSERT OR IGNORE INTO settings(key,value,updated_at) VALUES(?, 'sending', CURRENT_TIMESTAMP)").bind(ratingKey).run();
         if(Number(reservation.meta?.changes||0)===1) {
           try {
-            await notifyBuyerForReview(env,ticket);
-            await env.DB.prepare("UPDATE settings SET value='sent',updated_at=CURRENT_TIMESTAMP WHERE key=?").bind(ratingKey).run();
+            const delivery=await notifyBuyerForReview(env,ticket);
+            await env.DB.prepare("UPDATE settings SET value=?,updated_at=CURRENT_TIMESTAMP WHERE key=?").bind(delivery,ratingKey).run();
           } catch(error) {
             await env.DB.prepare("DELETE FROM settings WHERE key=? AND value='sending'").bind(ratingKey).run().catch(()=>{});
             console.error("Post-close rating prompt failed",error);
           }
         }
       }
-      await sendDiscord(env,"/channels/"+channelId,env.DISCORD_BOT_TOKEN,{method:"DELETE"});
+      const ratingDelivery=await setting(env,ratingKey,"");
+      const buyerThreadDeleted=ratingDelivery!=="thread";
+      if(buyerThreadDeleted) await sendDiscord(env,"/channels/"+channelId,env.DISCORD_BOT_TOKEN,{method:"DELETE"});
       const adminPanelThread=await setting(env,"admin_ticket_panel_thread:"+id,"");
       let adminPanelDeleted=!adminPanelThread;
       if(adminPanelThread) {
@@ -1272,9 +1280,11 @@ async function executeCloseTicket(env, interaction, ctx, id, userId) {
         env.DB.prepare("DELETE FROM settings WHERE key=?").bind("admin_ticket_panel_thread:"+id),
         env.DB.prepare("DELETE FROM settings WHERE key=?").bind("admin_ticket_panel_message:"+id)
       ]);
-      await followup(env,interaction,{content:adminPanelDeleted
-        ? "Tiket #"+id+" berhasil ditutup. Thread pembeli dan private thread panel Admin telah dihapus."
-        : "Thread pembeli berhasil dihapus. Private thread Admin gagal dihapus dan referensinya disimpan agar dapat dipulihkan. Periksa izin Manage Threads bot."});
+      await followup(env,interaction,{content:(buyerThreadDeleted
+        ? "Thread pembeli berhasil dihapus."
+        : "DM rating gagal, jadi thread pembeli dipertahankan sementara agar Buyer dapat mengirim rating. Thread akan dihapus setelah rating dikirim.")+" "+(adminPanelDeleted
+        ? "Private thread panel Admin telah dihapus."
+        : "Private thread Admin gagal dihapus dan referensinya disimpan agar dapat dipulihkan. Periksa izin Manage Threads bot.")});
     } catch(error) {
       console.error("Storefront thread deletion failed",error);
       await followup(env,interaction,{content:"Status tiket sudah ditutup, tetapi proses penghapusan thread belum lengkap. Referensi thread dipertahankan untuk pemulihan. Periksa izin Manage Threads bot. Detail: "+String(error.message||"Discord API error").slice(0,180)});
