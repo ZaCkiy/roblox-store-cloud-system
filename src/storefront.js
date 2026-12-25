@@ -642,7 +642,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
   const userId=String(user.id || "");
 
   if (type===2 && interaction.data?.name==="storefront_menu_sync") {
-    if (!await isAdmin(env,userId)) return reply("Hanya Admin terdaftar yang dapat menyinkronkan Main Menu.");
+    if (!await isAdmin(env,userId) && !await isOwner(env,userId)) return reply("Hanya Admin atau Owner yang dapat menyinkronkan Main Menu.");
     try {
       await syncStorefrontMenu(env);
       return reply("Main Menu berhasil disinkronkan. Pesan lama diperbarui jika masih tersedia.");
