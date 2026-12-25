@@ -309,7 +309,20 @@ async function createTicket(env, interaction, category, answers, discountCheck =
         allowed_mentions:{parse:[]}
       })
     });
-    await refreshClaimPanel(env);
+    try {
+      await refreshClaimPanel(env);
+    } catch (error) {
+      // A temporary Claim Channel outage must not delete a valid buyer order.
+      // The saved ticket can be surfaced by the Admin's manual panel sync.
+      console.error("Claim panel refresh failed; ticket remains saved",error);
+      await sendDiscord(env,"/channels/"+thread.id+"/messages",env.DISCORD_BOT_TOKEN,{
+        method:"POST",
+        body:JSON.stringify({
+          content:"Pesanan sudah tersimpan. Panel antrean Admin sedang mengalami kendala sinkronisasi. Admin akan memperbaruinya melalui Control Panel.",
+          allowed_mentions:{parse:[]}
+        })
+      }).catch(notifyError=>console.error("Claim panel fallback notice failed",notifyError));
+    }
     return {id,channel:thread.id};
   } catch (error) {
     await env.DB.prepare("DELETE FROM storefront_tickets WHERE id=?").bind(id).run().catch(()=>{});
