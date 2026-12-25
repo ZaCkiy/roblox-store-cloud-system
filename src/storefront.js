@@ -582,7 +582,8 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
           flags:64,
           components:[{type:1,components:[
             {type:2,style:1,label:"Tetapkan Harga",custom_id:"storefront_set_price:"+id},
-            {type:2,style:5,label:"Buka Thread Tiket",url:"https://discord.com/channels/"+interaction.guild_id+"/"+(await env.DB.prepare("SELECT ticket_channel_id FROM storefront_tickets WHERE id=?").bind(id).first())?.ticket_channel_id}
+            {type:2,style:5,label:"Buka Thread Tiket",url:"https://discord.com/channels/"+interaction.guild_id+"/"+(await env.DB.prepare("SELECT ticket_channel_id FROM storefront_tickets WHERE id=?").bind(id).first())?.ticket_channel_id},
+            {type:2,style:4,label:"Close Tiket",custom_id:"storefront_close:"+id}
           ]}],
           allowed_mentions:{parse:[]}
         }).catch(followupError=>console.error("Claim error follow-up failed",followupError));
@@ -778,9 +779,8 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
       }
     }
     return Response.json({type:4,data:{
-      content:"Keputusan pembayaran tersimpan untuk tiket #"+id+". Panel Close Tiket hanya terlihat oleh kamu. Admin atau Owner lain dapat membuka panel melalui jalur Admin mereka.",
+      content:"Keputusan pembayaran tersimpan untuk tiket #"+id+". Gunakan tombol Close Tiket pada Panel Admin di private thread Admin Claim Channel untuk menutup Thread pembeli.",
       flags:64,
-      components:[{type:1,components:[{type:2,style:4,label:"Buka Panel Close Tiket",custom_id:"storefront_close_panel:"+id}]}],
       allowed_mentions:{parse:[]}
     }});
   }
