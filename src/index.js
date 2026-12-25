@@ -3,6 +3,7 @@ import { registerCommands, upsertDashboard } from "./discord.js";
 import { buildDashboardEmbed, dashboardData, rupiah, syncMemberCount } from "./store.js";
 import { verifyUserPassword } from "./users.js";
 import { handlePurchaseInteraction, purchaseModalResponse } from "./purchases.js";
+import { handleStorefrontInteraction, syncStorefrontMenu } from "./storefront.js";
 
 const json = (data, status=200, headers={}) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", ...headers }
@@ -53,6 +54,10 @@ async function adminApi(request, env, url) {
     return json({error:"Akses ditolak. Hanya owner/admin yang dapat mengubah konfigurasi ini."},403);
   }
 
+  if (url.pathname === "/api/storefront/menu/sync" && request.method === "POST") {
+    try { const message = await syncStorefrontMenu(env); return json({ok:true,message_id:message.id}); }
+    catch (error) { return json({error:error.message||"Gagal sinkronisasi Main Menu."},400); }
+  }
   if (url.pathname === "/api/members/sync" && request.method === "POST") {
     const result = await syncMemberCount(env, true);
     return json(result, result.ok ? 200 : 502);
@@ -333,6 +338,8 @@ async function handleDiscord(request, env, ctx) {
   if (!await verifyDiscordRequest(request, raw, env.DISCORD_PUBLIC_KEY)) return new Response("Invalid signature",{status:401});
   const interaction = JSON.parse(raw);
   if (interaction.type === 1) return json({type:1});
+  const storefrontResponse = await handleStorefrontInteraction(env, interaction, ctx);
+  if (storefrontResponse) return storefrontResponse;
   const purchaseResponse = await handlePurchaseInteraction(env, interaction, ctx);
   if (purchaseResponse) return purchaseResponse;
   if (interaction.type === 3 && String(interaction.data?.custom_id || "").startsWith("dell_")) {
