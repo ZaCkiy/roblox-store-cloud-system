@@ -3,8 +3,8 @@ import { applyButtonConfig } from "./ui-config.js";
 const API = "https://discord.com/api/v10";
 
 export async function discordApi(path, token, options = {}) {
-  if (options.body && typeof options.body === "string" && options.headers?.["Content-Type"] !== "multipart/form-data") {
-    try { const parsed=JSON.parse(options.body); options={...options,body:JSON.stringify(await applyButtonConfig({DISCORD_BOT_TOKEN:token,DISCORD_GUILD_ID:options.guildId},parsed))}; } catch (error) { if (error instanceof SyntaxError) throw error; throw error; }
+  if (options.uiEnv && options.body && typeof options.body === "string") {
+    try { const parsed=JSON.parse(options.body); options={...options,body:JSON.stringify(await applyButtonConfig(options.uiEnv,parsed))}; } catch (error) { if (error instanceof SyntaxError) throw error; throw error; }
   }
   if (!token) throw new Error("DISCORD_BOT_TOKEN belum dikonfigurasi pada Cloudflare Worker.");
   const response = await fetch(`${API}${path}`, {
