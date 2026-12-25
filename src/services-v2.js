@@ -412,6 +412,8 @@ export async function saveCategory(env, input, { isNew = false } = {}) {
   if (isNew) {
     const exists = await env.DB.prepare("SELECT slug FROM service_categories WHERE slug=?").bind(slug).first();
     if (exists) throw new Error("Kategori dengan slug '" + slug + "' sudah ada.");
+    const count = await env.DB.prepare("SELECT COUNT(*) AS total FROM service_categories").first();
+    if (Number(count?.total || 0) >= 10) throw new Error("Maksimal 10 kategori layanan agar seluruh tombol dapat ditampilkan pada Main Menu Discord.");
   }
 
   const stmts = [
