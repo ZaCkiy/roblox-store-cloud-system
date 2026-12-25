@@ -267,6 +267,26 @@ async function sendProofToOwner(env, ticket, attachment, bytes) {
   return raw ? JSON.parse(raw) : null;
 }
 
+function ratingComponents(ticketId,ui) {
+  return [{type:1,components:[1,2,3,4,5].map(stars=>({
+    type:2,style:stars>=4?3:stars===3?1:4,
+    label:ui.buttons["star_"+stars]?.label||("★ "+stars),
+    custom_id:"storefront_rate:"+stars+":"+ticketId
+  }))}];
+}
+
+async function sendClosePanel(env,ticket,decision) {
+  const ui=await getUiConfig(env);
+  await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
+    method:"POST",
+    body:JSON.stringify({
+      content:"**"+renderText(ui.texts.close_panel_title,{order_id:ticket.id})+"**\n"+renderText(ui.texts.close_panel_body,{order_id:ticket.id,decision}),
+      components:[{type:1,components:[{type:2,style:4,label:ui.buttons.close_ticket?.label||"Close Tiket",custom_id:"storefront_close:"+ticket.id}]}],
+      allowed_mentions:{parse:[]}
+    })
+  });
+}
+
 async function notifyBuyerForReview(env, ticket) {
   const ui=await getUiConfig(env);
   const dm=await sendDiscord(env,"/users/@me/channels",env.DISCORD_BOT_TOKEN,{
@@ -275,8 +295,8 @@ async function notifyBuyerForReview(env, ticket) {
   await sendDiscord(env,"/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{
     method:"POST",
     body:JSON.stringify({
-      content:renderText(ui.texts.rating_label,{user:ticket.buyer_name,order_id:ticket.id}),
-      components:[{type:1,components:[{type:2,style:1,label:"Beri Rating",custom_id:"storefront_review:"+ticket.id}]}],
+      content:"**"+renderText(ui.texts.rating_title,{order_id:ticket.id})+"**\n"+renderText(ui.texts.rating_label,{user:ticket.buyer_name,order_id:ticket.id}),
+      components:ratingComponents(ticket.id,ui),
       allowed_mentions:{parse:[]}
     })
   });
@@ -546,6 +566,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
       method:"POST",body:JSON.stringify({content:notice,allowed_mentions:{parse:[]}})
     }).catch(error=>console.error("Could not notify storefront ticket",error));
+    await sendClosePanel(env,ticket,success?"Pembayaran diterima":"Pembayaran ditolak").catch(error=>console.error("Close panel delivery failed",error));
     if (success) {
       try {
         await notifyBuyerForReview(env,ticket);
@@ -565,6 +586,35 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     return reply(success ? "Pembayaran dikonfirmasi. Pesanan selesai dan pembeli diminta memberi rating." : "Pembayaran ditandai gagal. Pembeli sudah diberi pemberitahuan.");
   }
 
+  if (type===3 && customId.startsWith("storefront_rate:")) {
+    const [,rawStars,id]=customId.split(":");
+    const stars=Number(rawStars);
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='completed'").bind(id,userId).first();
+    if(!ticket) return reply("Pesanan selesai tidak ditemukan atau bukan milikmu.");
+    const existing=await env.DB.prepare("SELECT 1 FROM storefront_reviews WHERE ticket_id=?").bind(id).first();
+    if(existing) return reply("Rating untuk pesanan ini sudah pernah dikirim.");
+    const ui=await getUiConfig(env);
+    const title=renderText(ui.texts.feedback_modal_title,{stars,order_id:id}).slice(0,45);
+    return modal("storefront_feedback_modal:"+id+":"+stars,title,[
+      {id:"feedback",label:ui.texts.feedback_field_label,required:false,max:500,placeholder:ui.texts.feedback_placeholder,paragraph:true}
+    ]);
+  }
+
+  if (type===3 && customId.startsWith("storefront_close:")) {
+    const id=customId.slice("storefront_close:".length);
+    if(!await isAdmin(env,userId) && !await isOwner(env,userId)) return reply("Hanya Admin atau Owner yang dapat menutup tiket.");
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND ticket_channel_id=?").bind(id,interaction.channel_id).first();
+    if(!ticket) return reply("Tiket tidak ditemukan atau tombol ini bukan berada di dalam tiket.");
+    if(!["completed","cancelled"].includes(ticket.status)) {
+      const closed=await env.DB.prepare("UPDATE storefront_tickets SET status='cancelled',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status NOT IN ('completed','cancelled')").bind(id).run();
+      if(Number(closed.meta?.changes||0)!==1) return reply("Status tiket berubah. Coba ulangi.");
+    }
+    await sendDiscord(env,"/channels/"+ticket.ticket_channel_id,env.DISCORD_BOT_TOKEN,{
+      method:"PATCH",body:JSON.stringify({archived:true,locked:true})
+    });
+    return reply("Tiket #"+id+" berhasil ditutup dan thread diarsipkan.");
+  }
+
   if (type===3 && customId.startsWith("storefront_review:")) {
     const id=customId.slice("storefront_review:".length);
     const ticket=await env.DB.prepare("SELECT id FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='completed'").bind(id,userId).first();
@@ -575,10 +625,12 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     ]);
   }
 
-  if (type===5 && customId.startsWith("storefront_review_modal:")) {
-    const id=customId.slice("storefront_review_modal:".length);
-    const rating=Number(getValue(interaction,"rating"));
-    const comment=getValue(interaction,"comment").slice(0,500);
+  if (type===5 && (customId.startsWith("storefront_review_modal:") || customId.startsWith("storefront_feedback_modal:"))) {
+    const feedbackFlow=customId.startsWith("storefront_feedback_modal:");
+    const parts=customId.split(":");
+    const id=feedbackFlow?parts[1]:customId.slice("storefront_review_modal:".length);
+    const rating=feedbackFlow?Number(parts[2]):Number(getValue(interaction,"rating"));
+    const comment=(feedbackFlow?getValue(interaction,"feedback"):getValue(interaction,"comment")).slice(0,500);
     const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='completed'").bind(id,userId).first();
     if (!ticket || !Number.isInteger(rating) || rating<1 || rating>5) return reply("Rating tidak valid atau tiket bukan milikmu.");
     const saved=await env.DB.prepare(
