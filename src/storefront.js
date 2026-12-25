@@ -89,41 +89,59 @@ async function adminThreadMembers(env) {
 async function refreshClaimPanel(env) {
   const channelId=await setting(env,"admin_claim_channel_id");
   if(!/^[0-9]{15,22}$/.test(channelId)) return;
-  if(!/^[0-9]{15,22}$/.test(channelId)) return;
-  const result=await env.DB.prepare("SELECT id,buyer_name,ticket_type,item_name,quantity,robux_amount FROM storefront_tickets WHERE status='awaiting_claim' ORDER BY created_at ASC LIMIT 25").all();
+  const result=await env.DB.prepare("SELECT id,buyer_name,ticket_type,item_name,quantity,robux_amount FROM storefront_tickets WHERE status='awaiting_claim' ORDER BY created_at ASC").all();
   const tickets=result.results||[];
-  const countRow=await env.DB.prepare("SELECT COUNT(*) AS count FROM storefront_tickets WHERE status='awaiting_claim'").first();
   const ui=await getUiConfig(env);
-  const components=[];
-  for(let i=0;i<tickets.length;i+=5) components.push({type:1,components:tickets.slice(i,i+5).map(ticket=>({
-    type:2,style:3,label:(ui.buttons.claim_button?.label||"Claim Tiket").slice(0,80),custom_id:"storefront_claim:"+ticket.id
-  }))});
-  const count=Number(countRow?.count||0);
-  const lines=tickets.map((ticket,index)=>(index+1)+". #"+ticket.id+" · "+(ticket.buyer_name||"Buyer")+" · "+(ticket.ticket_type==="robux"?Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux":ticket.item_name+" × "+ticket.quantity));
+  const activeKeys=new Set();
+  const label=ui.buttons.claim_button?.label||"Claim Tiket";
   const nl=String.fromCharCode(10);
-  const overflow=count>tickets.length?nl+nl+"Menampilkan "+tickets.length+" dari "+count+" tiket. Tiket berikutnya muncul setelah ada tiket yang di-Claim.":"";
-  const content=renderText(ui.texts.claim_panel_title,{count})+nl+renderText(ui.texts.claim_panel_body,{count})+(lines.length?nl+nl+lines.join(nl):nl+nl+"Tidak ada tiket yang menunggu Claim.")+overflow;
-  const payload={content:content.slice(0,1900),components,allowed_mentions:{parse:[]}};
-  const oldId=await setting(env,"claim_panel_message_id","");
-  const oldChannelId=await setting(env,"claim_panel_channel_id",await setting(env,"ticket_channel_id"));
-  let message;
-  if(oldId && oldChannelId===channelId) {
-    try { message=await sendDiscord(env,"/channels/"+channelId+"/messages/"+oldId,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)}); }
-    catch(error) { if(error.status!==404) throw error; }
-  }
-  if(!message) {
-    message=await sendDiscord(env,"/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
-    await env.DB.batch([
-      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('claim_panel_message_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(message.id),
-      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('claim_panel_channel_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(channelId)
-    ]);
-    if(oldId && oldChannelId && oldChannelId!==channelId) {
-      await sendDiscord(env,"/channels/"+oldChannelId+"/messages/"+oldId,env.DISCORD_BOT_TOKEN,{method:"DELETE"}).catch(error=>{if(error.status!==404)console.error("Old claim panel cleanup failed",error)});
+
+  for(const ticket of tickets) {
+    const key="claim_ticket_message:"+ticket.id;
+    activeKeys.add(key);
+    const detail=ticket.ticket_type==="robux"
+      ? Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux"
+      : String(ticket.item_name||"Limited Item")+" × "+Number(ticket.quantity||1);
+    const content=[
+      "## Tiket Menunggu Admin",
+      "**Ticket ID:** #"+ticket.id,
+      "**Pembeli:** "+(ticket.buyer_name||"Buyer"),
+      "**Pesanan:** "+detail,
+      "",
+      "Tekan tombol di bawah untuk mengambil tiket ini."
+    ].join(nl);
+    const payload={
+      content:content.slice(0,1900),
+      components:[{type:1,components:[{type:2,style:3,label:label.slice(0,80),custom_id:"storefront_claim:"+ticket.id}]}],
+      allowed_mentions:{parse:[]}
+    };
+    const oldId=await setting(env,key,"");
+    let message;
+    if(oldId) {
+      try { message=await sendDiscord(env,"/channels/"+channelId+"/messages/"+oldId,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)}); }
+      catch(error) { if(error.status!==404) throw error; }
+    }
+    if(!message) {
+      message=await sendDiscord(env,"/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
+      await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(key,message.id).run();
     }
   }
-  return message;
-}
 
+  const saved=await env.DB.prepare("SELECT key,value FROM settings WHERE key LIKE 'claim_ticket_message:%'").all();
+  for(const row of saved.results||[]) {
+    if(activeKeys.has(row.key)) continue;
+    await sendDiscord(env,"/channels/"+channelId+"/messages/"+row.value,env.DISCORD_BOT_TOKEN,{method:"DELETE"}).catch(error=>{if(error.status!==404)console.error("Stale claim message cleanup failed",error)});
+    await env.DB.prepare("DELETE FROM settings WHERE key=?").bind(row.key).run();
+  }
+
+  const oldId=await setting(env,"claim_panel_message_id","");
+  const oldChannel=await setting(env,"claim_panel_channel_id",await setting(env,"ticket_channel_id"));
+  if(oldId && oldChannel) {
+    await sendDiscord(env,"/channels/"+oldChannel+"/messages/"+oldId,env.DISCORD_BOT_TOKEN,{method:"DELETE"}).catch(error=>{if(error.status!==404)console.error("Legacy claim panel cleanup failed",error)});
+    await env.DB.prepare("DELETE FROM settings WHERE key IN ('claim_panel_message_id','claim_panel_channel_id')").run();
+  }
+  return {channel_id:channelId,count:tickets.length};
+}
 export async function syncClaimPanel(env) {
   const channelId=await setting(env,"admin_claim_channel_id");
   if(!/^[0-9]{15,22}$/.test(channelId)) throw new Error("Admin Claim Channel ID belum dikonfigurasi.");
@@ -429,6 +447,11 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     ).bind(userId,nextStatus,subtotal,check.percent,discount,total,id).run();
     if (Number(claimed.meta?.changes || 0)!==1) return reply("Tiket sudah di-Claim Admin lain atau sudah diproses.");
 
+    if(interaction.message?.id && interaction.channel_id) {
+      await sendDiscord(env,"/channels/"+interaction.channel_id+"/messages/"+interaction.message.id,env.DISCORD_BOT_TOKEN,{method:"DELETE"})
+        .catch(error=>{if(error.status!==404)console.error("Claim message deletion failed",error)});
+    }
+    await env.DB.prepare("DELETE FROM settings WHERE key=?").bind("claim_ticket_message:"+id).run();
     await refreshClaimPanel(env).catch(error=>console.error("Claim panel refresh failed",error));
     const ui=await getUiConfig(env);
     await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
