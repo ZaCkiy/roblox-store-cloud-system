@@ -9,7 +9,8 @@ import {
   validateFieldAnswers,
   calculateServicePrice,
   buildMainMenuButtonRows,
-  buildConfigSnapshot
+  buildConfigSnapshot,
+  resolveTicketPricingMode
 } from "../src/services-v2.js";
 
 test("default registry contains the seven approved DC STORE categories", () => {
@@ -45,6 +46,28 @@ test("each approved pricing mode is represented by the pricing engine", () => {
     assert.ok(PRICING_MODES.includes(category.pricing_mode), category.slug);
     assert.equal(category.pricing.pricing_mode, category.pricing_mode, category.slug);
   }
+});
+
+test("legacy Robux tickets without snapshots keep Admin-set pricing while V2 snapshots control new tickets", () => {
+  assert.equal(
+    resolveTicketPricingMode({ ticket_type: "robux", service_slug: "robux_visend", pricing_mode: "auto_per_unit" }, null),
+    "admin_per_unit"
+  );
+  assert.equal(
+    resolveTicketPricingMode({ ticket_type: "robux", service_slug: "", pricing_mode: "auto_per_unit" }, null),
+    "admin_per_unit"
+  );
+  assert.equal(
+    resolveTicketPricingMode(
+      { ticket_type: "robux", service_slug: "robux_visend", pricing_mode: "admin_per_unit" },
+      { pricing_mode: "auto_per_unit" }
+    ),
+    "auto_per_unit"
+  );
+  assert.equal(
+    resolveTicketPricingMode({ ticket_type: "limited_item", pricing_mode: "admin_per_unit" }, null),
+    "admin_per_unit"
+  );
 });
 
 test("slug normalization is deterministic and constrained", () => {
