@@ -1,34 +1,540 @@
 import { discordApi } from "./discord.js";
 import { rupiah } from "./store.js";
 
-const reply=(content)=>Response.json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
-const modal=(custom_id,title,fields)=>Response.json({type:9,data:{custom_id,title,components:fields.map((f,i)=>({type:1,components:[{type:4,custom_id:f.id,label:f.label,style:f.paragraph?2:1,min_length:f.min||1,max_length:f.max||100,required:f.required!==false,placeholder:f.placeholder||""}]}))}});
-const values=i=>(i.data?.components||[]).flatMap(r=>r.components||[]);
-async function setting(env,key,fallback=""){const r=await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(key).first();return r?.value??fallback;}
-async function admin(env,id){const a=await env.DB.prepare("SELECT 1 FROM store_admins WHERE discord_id=?").bind(id).first();return Boolean(a||(env.ADMIN_DISCORD_IDS||"").split(",").map(x=>x.trim()).includes(id));}
-async function owner(env,id){return id===await setting(env,"owner_discord_id")&&/^\d{15,22}$/.test(id);}
-async function coupon(env,raw){const code=String(raw||"").trim().toUpperCase();if(!code)return {ok:true,code:"",percent:0};const r=await env.DB.prepare("SELECT * FROM discount_codes WHERE code=? COLLATE NOCASE AND active=1").bind(code).first();if(!r)return {ok:false,error:"Kode diskon tidak ditemukan atau nonaktif."};const now=Date.now();if(r.starts_at&&new Date(r.starts_at).getTime()>now)return {ok:false,error:"Kode diskon belum berlaku."};if(r.expires_at&&new Date(r.expires_at).getTime()<=now)return {ok:false,error:"Kode diskon sudah kedaluwarsa."};if(r.max_uses!==null&&Number(r.used_count)>=Number(r.max_uses))return {ok:false,error:"Kuota kode diskon habis."};return {ok:true,code:r.code,percent:Number(r.discount_percent),id:r.id};}
-function menuPayload(title,description,banner){const components=[];if(banner)components.push({type:12,items:[{media:{url:banner},description:"Store banner"}]});components.push({type:10,content:("## "+(title||"Pilih layanan")+"\n"+(description||"Pilih layanan yang ingin dibeli." )).slice(0,4000)});components.push({type:1,components:[{type:2,style:1,label:"Robux",custom_id:"storefront_buy_robux"},{type:2,style:2,label:"Limited Item",custom_id:"storefront_buy_limited"}]});return {flags:32768,allowed_mentions:{parse:[]},components:[{type:17,accent_color:0x5865F2,components}]};}
-export async function syncStorefrontMenu(env){const channel=await setting(env,"ticket_channel_id");if(!/^\d{15,22}$/.test(channel))throw new Error("Ticket Channel ID belum dikonfigurasi.");const title=await setting(env,"storefront_menu_title","Pilih layanan yang ingin dibeli");const description=await setting(env,"storefront_menu_description","Pilih layanan Robux atau Limited Item.");const banner=await setting(env,"storefront_menu_banner","");const old=await setting(env,"storefront_menu_message_id","");let message;if(old){try{message=await discordApi("/channels/"+channel+"/messages/"+old,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(menuPayload(title,description,banner))});}catch{message=null;}}if(!message)message=await discordApi("/channels/"+channel+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(menuPayload(title,description,banner))});await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('storefront_menu_message_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(message.id).run();return message;}
-async function createTicket(env,i,type,data){const user=i.member?.user||i.user||{};const parent=await setting(env,"ticket_channel_id");if(!/^\d{15,22}$/.test(parent))throw new Error("Ticket Channel ID belum dikonfigurasi.");const thread=await discordApi("/channels/"+parent+"/threads",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({name:(type==="robux"?"robux-":"limited-")+String(user.username||"buyer").slice(0,70),type:12,invitable:false,auto_archive_duration:1440})});await discordApi("/channels/"+thread.id+"/thread-members/"+user.id,env.DISCORD_BOT_TOKEN,{method:"PUT",body:"{}"});const id=crypto.randomUUID().replaceAll("-","").slice(0,16).toUpperCase();const item=type==="limited_item"?data.item_name:"Robux";await env.DB.prepare("INSERT INTO storefront_tickets(id,buyer_id,buyer_name,ticket_channel_id,ticket_type,roblox_username,item_name,quantity,robux_amount,discount_code,status) VALUES(?,?,?,?,?,?,?,?,?,?,?)").bind(id,user.id,String(user.global_name||user.username||"Buyer").slice(0,100),thread.id,type,data.roblox_username,item,data.quantity||1,data.robux_amount||0,data.discount_code||"","awaiting_claim").run();const summary=type==="robux"?"Jumlah: "+data.robux_amount+" Robux\nEstimasi harga: "+rupiah(data.robux_amount*13):"Item: "+item+"\nJumlah: "+data.quantity+"\nHarga akan ditentukan Admin.";await discordApi("/channels/"+thread.id+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:"<@"+user.id+"> tiket #"+id+" dibuat.\nUsername Roblox: **"+data.roblox_username+"**\n"+summary+"\nKode diskon: "+(data.discount_code||"Tidak ada")+"\n\nAdmin dapat Claim tiket ini. Setelah harga disepakati, lanjutkan pembayaran.",components:[{type:1,components:[{type:2,style:3,label:"Claim Tiket",custom_id:"storefront_claim:"+id}]}],allowed_mentions:{parse:[]}})});return {id,channel:thread.id};}
-async function finishTicket(env,i,ticket){const buyerChannel=await setting(env,"buyer_list_channel_id");if(!/^\d{15,22}$/.test(buyerChannel))throw new Error("Buyer List Channel ID belum diatur.");const ticketId=ticket.id;const posted=await discordApi("/channels/"+buyerChannel+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({embeds:[{title:"Bukti Pembayaran #"+ticketId,color:0x5865F2,fields:[{name:"Pembeli",value:"<@"+ticket.buyer_id+">",inline:true},{name:"Jenis",value:ticket.ticket_type,inline:true},{name:"Detail",value:ticket.ticket_type==="robux"?ticket.robux_amount+" Robux":ticket.item_name+" × "+ticket.quantity},{name:"Total",value:rupiah(ticket.total_idr)}],image:{url:ticket.proof_url}}],components:[{type:1,components:[{type:2,style:3,label:"Pembayaran Berhasil",custom_id:"storefront_paid:"+ticketId},{type:2,style:4,label:"Pembayaran Gagal",custom_id:"storefront_failed:"+ticketId}]}],allowed_mentions:{parse:[]}})});await env.DB.prepare("UPDATE storefront_tickets SET status='proof_submitted',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending_payment'").bind(ticketId).run();return posted;}
-async function reviewDM(env,ticket){const dm=await discordApi("/users/@me/channels",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({recipient_id:ticket.buyer_id})});await discordApi("/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:"Terima kasih sudah berbelanja! Berikan rating untuk tiket #"+ticket.id+".",components:[{type:1,components:[{type:2,style:1,label:"Beri Rating",custom_id:"storefront_review:"+ticket.id}]}]})});}
-export async function handleStorefrontInteraction(env,i,ctx){
- const type=i.type,cid=String(i.data?.custom_id||""),user=i.member?.user||i.user||{};
- if(type===2&&i.data?.name==="storefront_menu_sync"){try{await syncStorefrontMenu(env);return reply("Main Menu berhasil disinkronkan. Pesan lama diperbarui jika masih tersedia.");}catch(e){return reply(e.message);}}
- if(type===3&&cid==="storefront_buy_robux")return modal("storefront_robux_modal","Pembelian Robux",[{id:"roblox_username",label:"Username Roblox",min:3,max:20},{id:"robux_amount",label:"Jumlah Robux",min:1,max:9,placeholder:"Contoh: 1000"},{id:"discount_code",label:"Kode diskon (opsional)",required:false,max:32}]);
- if(type===3&&cid==="storefront_buy_limited")return modal("storefront_limited_modal","Pembelian Limited Item",[{id:"roblox_username",label:"Username Roblox",min:3,max:20},{id:"item_name",label:"Nama Limited Item",min:2,max:100},{id:"quantity",label:"Jumlah",min:1,max:4,placeholder:"1"},{id:"discount_code",label:"Kode diskon (opsional)",required:false,max:32}]);
- if(type===5&&(cid==="storefront_robux_modal"||cid==="storefront_limited_modal")){const v=values(i),get=id=>String(v.find(x=>x.custom_id===id)?.value||"").trim();const roblox=get("roblox_username"),code=get("discount_code");if(!/^[A-Za-z0-9_]{3,20}$/.test(roblox))return reply("Username Roblox tidak valid.");const c=await coupon(env,code);if(!c.ok)return reply(c.error);let data;if(cid==="storefront_robux_modal"){const amount=Number(get("robux_amount"));if(!Number.isSafeInteger(amount)||amount<1||amount>100000000)return reply("Jumlah Robux harus bilangan bulat positif.");data={roblox_username:roblox,robux_amount:amount,discount_code:c.code};}else{const quantity=Number(get("quantity")||1);if(!Number.isSafeInteger(quantity)||quantity<1||quantity>1000)return reply("Jumlah item harus 1 sampai 1000.");data={roblox_username:roblox,item_name:get("item_name"),quantity,discount_code:c.code};if(data.item_name.length<2)return reply("Nama item wajib diisi.");}ctx.waitUntil(createTicket(env,i,cid==="storefront_robux_modal"?"robux":"limited_item",data).then(t=>followup(env,i,{content:"Tiket berhasil dibuat: <#"+t.channel+">. ID #"+t.id})).catch(e=>{console.error(e);followup(env,i,{content:"Gagal membuat tiket: "+e.message}).catch(()=>{});}));return Response.json({type:5,data:{flags:64}});}
- if(type===3&&cid.startsWith("storefront_claim:")){const id=cid.split(":")[1];if(!await admin(env,user.id))return reply("Hanya Admin terdaftar yang dapat Claim tiket.");const t=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND ticket_channel_id=?").bind(id,i.channel_id).first();if(!t)return reply("Tiket tidak ditemukan.");const claimed=await env.DB.prepare("UPDATE storefront_tickets SET claimed_by=?,claimed_at=CURRENT_TIMESTAMP,status=CASE WHEN ticket_type='limited_item' THEN 'awaiting_price' ELSE 'awaiting_buyer_confirmation' END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND claimed_by IS NULL AND status='awaiting_claim'").bind(user.id,id).run();if(Number(claimed.meta?.changes||0)!==1)return reply("Tiket sudah di-Claim Admin lain atau sudah diproses.");if(t.ticket_type==="limited_item")await discordApi("/channels/"+i.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:"<@"+user.id+"> telah Claim tiket. Admin, tentukan harga satuan item.",components:[{type:1,components:[{type:2,style:1,label:"Tetapkan Harga",custom_id:"storefront_set_price:"+id}]}],allowed_mentions:{parse:[]}})});else{const base=t.robux_amount*13;const c=await coupon(env,t.discount_code);const off=c.ok?Math.round(base*c.percent/100):0;await env.DB.prepare("UPDATE storefront_tickets SET subtotal_idr=?,code_discount_percent=?,code_discount_idr=?,total_idr=?,status='awaiting_buyer_confirmation',updated_at=CURRENT_TIMESTAMP WHERE id=? AND claimed_by=?").bind(base,c.percent,off,base-off,id,user.id).run();await discordApi("/channels/"+i.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:"Harga Robux: "+rupiah(base)+"\nDiskon kode: -"+rupiah(off)+" ("+c.percent+"%)\nTotal: **"+rupiah(base-off)+"**",components:[{type:1,components:[{type:2,style:3,label:"Konfirmasi Harga",custom_id:"storefront_confirm:"+id}]}]})});}return reply("Tiket berhasil di-Claim.");}
- if(type===3&&cid.startsWith("storefront_set_price:")){const id=cid.split(":")[1];if(!await admin(env,user.id))return reply("Akses ditolak.");const t=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND claimed_by=? AND status='awaiting_price'").bind(id,user.id).first();if(!t)return reply("Tiket tidak ditemukan atau bukan hasil Claim kamu.");return modal("storefront_price_modal:"+id,"Tetapkan Harga Item",[{id:"unit_price",label:"Harga satuan (Rupiah)",min:1,max:12,placeholder:"Contoh: 150000"}]);}
- if(type===5&&cid.startsWith("storefront_price_modal:")){const id=cid.split(":")[1];if(!await admin(env,user.id))return reply("Akses ditolak.");const price=Number(values(i).find(x=>x.custom_id==="unit_price")?.value);const t=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND claimed_by=? AND status='awaiting_price'").bind(id,user.id).first();if(!t)return reply("Tiket tidak valid.");if(!Number.isSafeInteger(price)||price<1)return reply("Harga harus bilangan bulat positif.");const base=price*t.quantity,c=await coupon(env,t.discount_code);if(!c.ok)return reply(c.error);const off=Math.round(base*c.percent/100);await env.DB.prepare("UPDATE storefront_tickets SET unit_price_idr=?,subtotal_idr=?,code_discount_percent=?,code_discount_idr=?,total_idr=?,status='awaiting_buyer_confirmation',updated_at=CURRENT_TIMESTAMP WHERE id=? AND claimed_by=? AND status='awaiting_price'").bind(price,base,c.percent,off,base-off,id,user.id).run();await discordApi("/channels/"+i.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:"Harga satuan: "+rupiah(price)+"\nJumlah: "+t.quantity+"\nSubtotal: "+rupiah(base)+"\nDiskon kode: -"+rupiah(off)+" ("+c.percent+"%)\nTotal: **"+rupiah(base-off)+"**",components:[{type:1,components:[{type:2,style:3,label:"Konfirmasi Harga",custom_id:"storefront_confirm:"+id}]}]})});return reply("Harga dikirim ke pembeli.");}
- if(type===3&&cid.startsWith("storefront_confirm:")){const id=cid.split(":")[1],t=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='awaiting_buyer_confirmation'").bind(id,user.id).first();if(!t)return reply("Tiket tidak ditemukan atau bukan milikmu.");await env.DB.prepare("UPDATE storefront_tickets SET status='pending_payment',updated_at=CURRENT_TIMESTAMP WHERE id=? AND buyer_id=? AND status='awaiting_buyer_confirmation'").bind(id,user.id).run();const intro=await setting(env,"payment_methods_intro","Silakan pilih metode pembayaran melalui instruksi admin.");const after=await setting(env,"payment_after_text","Setelah membayar, tekan tombol upload bukti pembayaran.");const methodsRaw=await setting(env,"payment_methods_json","[]");let methods=[];try{methods=JSON.parse(methodsRaw)||[]}catch{}const rows=[];for(let n=0;n<methods.length;n+=5)rows.push({type:1,components:methods.slice(n,n+5).map(m=>({type:2,style:1,label:String(m.label||m.name||"Metode").slice(0,80),custom_id:"storefront_payment:"+m.id+":"+id}))});await discordApi("/channels/"+i.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:"Harga disetujui. Total bayar: **"+rupiah(t.total_idr)+"**\n"+intro+"\n"+after,components:[...rows,{type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"storefront_proof:"+id}]}]})});return reply("Harga dikonfirmasi. Silakan lakukan pembayaran.");}
- if(type===3&&cid.startsWith("storefront_payment:")){const [,methodId,id]=cid.split(":");const raw=await setting(env,"payment_methods_json","[]");let methods=[];try{methods=JSON.parse(raw)||[]}catch{}const m=methods.find(x=>x.id===methodId);if(!m)return reply("Metode pembayaran tidak tersedia.");return reply((m.name||"Metode pembayaran")+"\n"+(m.instructions||"Ikuti instruksi pembayaran dari Admin.")+(m.image?"\n"+m.image.slice(0,1800):""));}
- if(type===3&&cid.startsWith("storefront_proof:")){const id=cid.split(":")[1],t=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='pending_payment'").bind(id,user.id).first();if(!t)return reply("Tiket tidak ditemukan atau sudah diproses.");return modal("storefront_proof_modal:"+id,"Upload Bukti Pembayaran",[{id:"proof_url",label:"Link gambar bukti pembayaran",min:10,max:500,placeholder:"https://..."}]);}
- if(type===5&&cid.startsWith("storefront_proof_modal:")){const id=cid.split(":")[1],url=String(values(i).find(x=>x.custom_id==="proof_url")?.value||"").trim();if(!/^https:\/\//i.test(url))return reply("Link bukti harus HTTPS.");const t=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='pending_payment'").bind(id,user.id).first();if(!t)return reply("Tiket tidak valid.");await env.DB.prepare("UPDATE storefront_tickets SET proof_url=?,status='proof_submitted',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='pending_payment'").bind(url,id).run();const buyerChannel=await setting(env,"buyer_list_channel_id");if(!/^\d{15,22}$/.test(buyerChannel))return reply("Buyer List Channel belum dikonfigurasi. Hubungi Admin.");await discordApi("/channels/"+buyerChannel+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({embeds:[{title:"Bukti Pembayaran #"+id,color:0x5865F2,description:"Pembeli <@"+t.buyer_id+"> · "+t.ticket_type+" · "+rupiah(t.total_idr),image:{url}}],components:[{type:1,components:[{type:2,style:3,label:"Pembayaran Berhasil",custom_id:"storefront_paid:"+id},{type:2,style:4,label:"Pembayaran Gagal",custom_id:"storefront_failed:"+id}]}],allowed_mentions:{parse:[]}})});return reply("Bukti pembayaran diteruskan ke Buyer List untuk verifikasi Owner.");}
- if(type===3&&(cid.startsWith("storefront_paid:")||cid.startsWith("storefront_failed:"))){const id=cid.split(":")[1];if(!await owner(env,user.id))return reply("Hanya Owner yang dapat memutuskan pembayaran.");const success=cid.startsWith("storefront_paid:");const t=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND status='proof_submitted'").bind(id).first();if(!t)return reply("Tiket sudah diproses atau tidak ditemukan.");const next=success?"completed":"cancelled";const changed=await env.DB.prepare("UPDATE storefront_tickets SET status=?,owner_decision_by=?,owner_decision_at=CURRENT_TIMESTAMP,completed_at=CASE WHEN ?='completed' THEN CURRENT_TIMESTAMP ELSE completed_at END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'").bind(next,user.id,next,id).run();if(!changed.meta.changes)return reply("Tiket sudah diproses.");const notice=success?"Pembayaran diterima. Pesanan #"+id+" selesai. Terima kasih!":"Pembayaran untuk pesanan #"+id+" ditolak Owner. Hubungi Admin jika ada kesalahan.";const dm=await discordApi("/users/@me/channels",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({recipient_id:t.buyer_id})});await discordApi("/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:notice,components:success?[{type:1,components:[{type:2,style:1,label:"Beri Rating",custom_id:"storefront_review:"+id}]}]:[]})});await discordApi("/channels/"+t.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({content:notice})}).catch(()=>{});if(success)await env.DB.prepare("UPDATE storefront_tickets SET status='completed' WHERE id=?").bind(id).run();return reply(success?"Pembayaran dikonfirmasi. Pembeli menerima DM untuk rating.":"Pembayaran ditandai gagal.");}
- if(type===3&&cid.startsWith("storefront_review:")){const id=cid.split(":")[1];const t=await env.DB.prepare("SELECT id FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='completed'").bind(id,user.id).first();if(!t)return reply("Tiket selesai tidak ditemukan.");return modal("storefront_review_modal:"+id,"Rating Pembelian",[{id:"rating",label:"Rating 1 sampai 5",min:1,max:1,placeholder:"5"},{id:"comment",label:"Komentar (opsional)",required:false,max:500,paragraph:true}]);}
- if(type===5&&cid.startsWith("storefront_review_modal:")){const id=cid.split(":")[1],v=values(i),rating=Number(v.find(x=>x.custom_id==="rating")?.value),comment=String(v.find(x=>x.custom_id==="comment")?.value||"").slice(0,500);const t=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='completed'").bind(id,user.id).first();if(!t||!Number.isInteger(rating)||rating<1||rating>5)return reply("Rating tidak valid.");await env.DB.prepare("INSERT INTO storefront_reviews(ticket_id,buyer_id,buyer_name,rating,comment) VALUES(?,?,?,?,?) ON CONFLICT(ticket_id) DO NOTHING").bind(id,user.id,t.buyer_name,rating,comment).run();const channel=await setting(env,"review_channel_id");if(/^\d{15,22}$/.test(channel)){const m=await discordApi("/channels/"+channel+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify({embeds:[{title:"Review Pembelian",color:0x5865F2,description:"⭐".repeat(rating)+"\n"+(comment||"Tanpa komentar"),footer:{text:"Ticket #"+id}}],allowed_mentions:{parse:[]}})});await env.DB.prepare("UPDATE storefront_reviews SET published_message_id=? WHERE ticket_id=?").bind(m.id,id).run();}return reply("Terima kasih! Rating kamu tersimpan.");}
- return null;
+const reply = content => Response.json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
+const values = interaction => (interaction.data?.components || []).flatMap(row => row.components || []);
+const getValue = (interaction, id) => String(values(interaction).find(item => item.custom_id === id)?.value || "").trim();
+
+function modal(customId, title, fields) {
+  return Response.json({
+    type:9,
+    data:{
+      custom_id:customId,
+      title,
+      components:fields.map(field=>({
+        type:1,
+        components:[{
+          type:4,
+          custom_id:field.id,
+          label:field.label,
+          style:field.paragraph ? 2 : 1,
+          min_length:field.min || 1,
+          max_length:field.max || 100,
+          required:field.required !== false,
+          placeholder:field.placeholder || ""
+        }]
+      }))
+    }
+  });
 }
-async function followup(env,i,payload){const app=env.DISCORD_APPLICATION_ID||i.application_id;const r=await fetch("https://discord.com/api/v10/webhooks/"+app+"/"+i.token,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});if(!r.ok)throw new Error("Discord follow-up failed "+r.status);}
+
+async function setting(env, key, fallback="") {
+  const row=await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(key).first();
+  return row?.value ?? fallback;
+}
+
+async function isAdmin(env, userId) {
+  const row=await env.DB.prepare("SELECT 1 FROM store_admins WHERE discord_id=?").bind(userId).first();
+  const envIds=(env.ADMIN_DISCORD_IDS || "").split(",").map(value=>value.trim()).filter(Boolean);
+  return Boolean(row || envIds.includes(userId));
+}
+
+async function isOwner(env, userId) {
+  const ownerId=await setting(env,"owner_discord_id");
+  return Boolean(ownerId && userId===ownerId && /^[0-9]{15,22}$/.test(userId));
+}
+
+async function coupon(env, rawCode) {
+  const code=String(rawCode || "").trim().toUpperCase();
+  if (!code) return {ok:true,code:"",percent:0,id:null};
+  const row=await env.DB.prepare("SELECT * FROM discount_codes WHERE code=? COLLATE NOCASE AND active=1").bind(code).first();
+  if (!row) return {ok:false,error:"Kode diskon tidak ditemukan atau sudah dinonaktifkan."};
+  const now=Date.now();
+  if (row.starts_at && new Date(row.starts_at).getTime()>now) return {ok:false,error:"Kode diskon belum berlaku."};
+  if (row.expires_at && new Date(row.expires_at).getTime()<=now) return {ok:false,error:"Kode diskon sudah kedaluwarsa."};
+  if (row.max_uses!==null && Number(row.used_count)>=Number(row.max_uses)) return {ok:false,error:"Kuota kode diskon sudah habis."};
+  return {ok:true,code:row.code,percent:Number(row.discount_percent),id:Number(row.id)};
+}
+
+function ticketId() {
+  return crypto.randomUUID().replaceAll("-","").slice(0,16).toUpperCase();
+}
+
+async function adminThreadMembers(env) {
+  const rows=await env.DB.prepare("SELECT discord_id FROM store_admins").all();
+  const ids=new Set((rows.results || []).map(row=>String(row.discord_id)));
+  for (const id of (env.ADMIN_DISCORD_IDS || "").split(",").map(value=>value.trim())) if (id) ids.add(id);
+  const ownerId=await setting(env,"owner_discord_id");
+  if (ownerId) ids.add(ownerId);
+  return [...ids].filter(id=>/^[0-9]{15,22}$/.test(id));
+}
+
+async function createTicket(env, interaction, type, data) {
+  const user=interaction.member?.user || interaction.user || {};
+  if (!/^[0-9]{15,22}$/.test(String(user.id || ""))) throw new Error("Discord User ID pembeli tidak valid.");
+  const parent=await setting(env,"ticket_channel_id");
+  if (!/^[0-9]{15,22}$/.test(parent)) throw new Error("Ticket Channel ID belum dikonfigurasi.");
+  const admins=await adminThreadMembers(env);
+  if (!admins.length) throw new Error("Belum ada Admin atau Owner yang terdaftar untuk menerima tiket.");
+
+  const prefix=type==="robux" ? "robux-" : "limited-";
+  const suffix=String(user.username || "buyer").toLowerCase().replace(/[^a-z0-9-]/g,"-").replace(/-+/g,"-").slice(0,55) || "buyer";
+  const thread=await discordApi("/channels/"+parent+"/threads",env.DISCORD_BOT_TOKEN,{
+    method:"POST",
+    body:JSON.stringify({name:(prefix+suffix).slice(0,100),type:12,invitable:false,auto_archive_duration:1440})
+  });
+  const id=ticketId();
+  try {
+    await discordApi("/channels/"+thread.id+"/thread-members/"+user.id,env.DISCORD_BOT_TOKEN,{method:"PUT",body:"{}"});
+    for (const adminId of admins) {
+      await discordApi("/channels/"+thread.id+"/thread-members/"+adminId,env.DISCORD_BOT_TOKEN,{method:"PUT",body:"{}"});
+    }
+
+    const item=type==="limited_item" ? data.item_name : "Robux";
+    await env.DB.prepare(
+      "INSERT INTO storefront_tickets(id,buyer_id,buyer_name,ticket_channel_id,ticket_type,roblox_username,item_name,quantity,robux_amount,discount_code,status) VALUES(?,?,?,?,?,?,?,?,?,?, 'awaiting_claim')"
+    ).bind(
+      id,user.id,String(user.global_name || user.username || "Buyer").slice(0,100),thread.id,type,
+      data.roblox_username,item,data.quantity || 1,data.robux_amount || 0,data.discount_code || ""
+    ).run();
+
+    const summary=type==="robux"
+      ? "Jumlah: **"+data.robux_amount.toLocaleString("id-ID")+" Robux**\nEstimasi harga: **"+rupiah(data.robux_amount*13)+"**"
+      : "Item: **"+item+"**\nJumlah: **"+data.quantity+"**\nHarga satuan akan ditentukan Admin.";
+    await discordApi("/channels/"+thread.id+"/messages",env.DISCORD_BOT_TOKEN,{
+      method:"POST",
+      body:JSON.stringify({
+        content:"<@"+user.id+"> tiket **#"+id+"** berhasil dibuat.\nUsername Roblox: **"+data.roblox_username+"**\n"+summary+"\nKode diskon: **"+(data.discount_code || "Tidak ada")+"**\n\nAdmin dapat mengambil tiket melalui tombol Claim. Setelah harga disetujui, pembeli dapat melanjutkan pembayaran.",
+        components:[{type:1,components:[{type:2,style:3,label:"Claim Tiket",custom_id:"storefront_claim:"+id}]}],
+        allowed_mentions:{parse:[]}
+      })
+    });
+    return {id,channel:thread.id};
+  } catch (error) {
+    await env.DB.prepare("DELETE FROM storefront_tickets WHERE id=?").bind(id).run().catch(()=>{});
+    await discordApi("/channels/"+thread.id,env.DISCORD_BOT_TOKEN,{method:"DELETE"}).catch(()=>{});
+    throw error;
+  }
+}
+
+async function sendPriceQuote(env, channelId, ticket, total, discountPercent, discountAmount) {
+  const lines=[];
+  if (ticket.ticket_type==="robux") lines.push("Jumlah Robux: **"+Number(ticket.robux_amount).toLocaleString("id-ID")+"**");
+  else lines.push("Item: **"+ticket.item_name+" × "+ticket.quantity+"**");
+  lines.push("Subtotal: "+rupiah(ticket.subtotal_idr));
+  lines.push("Diskon kode: -"+rupiah(discountAmount)+" ("+discountPercent+"%)");
+  lines.push("Total bayar: **"+rupiah(total)+"**");
+  await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{
+    method:"POST",
+    body:JSON.stringify({
+      content:lines.join("\n")+"\n\nPembeli, periksa harga lalu konfirmasi jika setuju.",
+      components:[{type:1,components:[{type:2,style:3,label:"Konfirmasi Harga",custom_id:"storefront_confirm:"+ticket.id}]}],
+      allowed_mentions:{parse:[]}
+    })
+  });
+}
+
+async function showPaymentInstructions(env, interaction, ticket) {
+  const intro=await setting(env,"payment_methods_intro","Silakan pilih metode pembayaran di bawah ini.");
+  const after=await setting(env,"payment_after_text","Setelah membayar, kirim bukti pembayaran melalui tombol di bawah.");
+  const raw=await setting(env,"payment_methods_json","[]");
+  let methods=[];
+  try { methods=JSON.parse(raw); if (!Array.isArray(methods)) methods=[]; } catch {}
+  const rows=[];
+  for (let index=0;index<methods.length;index+=5) {
+    rows.push({
+      type:1,
+      components:methods.slice(index,index+5).map(method=>({
+        type:2,
+        style:1,
+        label:String(method.label || method.name || "Metode").slice(0,80),
+        custom_id:"storefront_payment:"+String(method.id || "")+":"+ticket.id
+      }))
+    });
+  }
+  rows.push({type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"storefront_proof:"+ticket.id}]});
+  await discordApi("/channels/"+interaction.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
+    method:"POST",
+    body:JSON.stringify({
+      content:"Harga disetujui. Total pembayaran: **"+rupiah(ticket.total_idr)+"**\n\n"+intro+"\n"+after,
+      components:rows,
+      allowed_mentions:{parse:[]}
+    })
+  });
+}
+
+async function consumeCouponAndConfirm(env, ticket) {
+  const current=await coupon(env,ticket.discount_code);
+  if (!current.ok) return {ok:false,error:current.error};
+  if (current.id) {
+    const results=await env.DB.batch([
+      env.DB.prepare(
+        "UPDATE discount_codes SET used_count=used_count+1 WHERE id=? AND active=1 AND (max_uses IS NULL OR used_count<max_uses) AND (starts_at IS NULL OR datetime(starts_at)<=datetime('now')) AND (expires_at IS NULL OR datetime(expires_at)>datetime('now')) AND EXISTS(SELECT 1 FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='awaiting_buyer_confirmation')"
+      ).bind(current.id,ticket.id,ticket.buyer_id),
+      env.DB.prepare(
+        "UPDATE storefront_tickets SET status='pending_payment',updated_at=CURRENT_TIMESTAMP WHERE id=? AND buyer_id=? AND status='awaiting_buyer_confirmation' AND changes()=1"
+      ).bind(ticket.id,ticket.buyer_id)
+    ]);
+    if (Number(results[0]?.meta?.changes || 0)!==1 || Number(results[1]?.meta?.changes || 0)!==1) {
+      return {ok:false,error:"Kode diskon mencapai batas penggunaan atau tiket sudah diproses. Hubungi Admin."};
+    }
+    return {ok:true};
+  }
+  const result=await env.DB.prepare(
+    "UPDATE storefront_tickets SET status='pending_payment',updated_at=CURRENT_TIMESTAMP WHERE id=? AND buyer_id=? AND status='awaiting_buyer_confirmation'"
+  ).bind(ticket.id,ticket.buyer_id).run();
+  return Number(result.meta?.changes || 0)===1 ? {ok:true} : {ok:false,error:"Tiket sudah diproses atau tidak lagi menunggu konfirmasi."};
+}
+
+async function sendProofToOwner(env, ticket, proofUrl) {
+  const channel=await setting(env,"buyer_list_channel_id");
+  if (!/^[0-9]{15,22}$/.test(channel)) throw new Error("Buyer List Channel ID belum dikonfigurasi.");
+  const message=await discordApi("/channels/"+channel+"/messages",env.DISCORD_BOT_TOKEN,{
+    method:"POST",
+    body:JSON.stringify({
+      embeds:[{
+        title:"Bukti Pembayaran #"+ticket.id,
+        color:0x5865F2,
+        fields:[
+          {name:"Pembeli",value:"<@"+ticket.buyer_id+">",inline:true},
+          {name:"Jenis",value:ticket.ticket_type==="robux" ? "Robux" : "Limited Item",inline:true},
+          {name:"Detail",value:ticket.ticket_type==="robux" ? Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux" : ticket.item_name+" × "+ticket.quantity},
+          {name:"Username Roblox",value:ticket.roblox_username,inline:true},
+          {name:"Total",value:rupiah(ticket.total_idr),inline:true}
+        ],
+        image:{url:proofUrl}
+      }],
+      components:[{type:1,components:[
+        {type:2,style:3,label:"Pembayaran Berhasil",custom_id:"storefront_paid:"+ticket.id},
+        {type:2,style:4,label:"Pembayaran Gagal",custom_id:"storefront_failed:"+ticket.id}
+      ]}],
+      allowed_mentions:{parse:[]}
+    })
+  });
+  return message;
+}
+
+async function notifyBuyerForReview(env, ticket) {
+  const dm=await discordApi("/users/@me/channels",env.DISCORD_BOT_TOKEN,{
+    method:"POST",body:JSON.stringify({recipient_id:ticket.buyer_id})
+  });
+  await discordApi("/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{
+    method:"POST",
+    body:JSON.stringify({
+      content:"Terima kasih sudah berbelanja! Berikan rating untuk tiket #"+ticket.id+".",
+      components:[{type:1,components:[{type:2,style:1,label:"Beri Rating",custom_id:"storefront_review:"+ticket.id}]}],
+      allowed_mentions:{parse:[]}
+    })
+  });
+}
+
+export async function syncStorefrontMenu(env) {
+  const channel=await setting(env,"ticket_channel_id");
+  if (!/^[0-9]{15,22}$/.test(channel)) throw new Error("Ticket Channel ID belum dikonfigurasi.");
+  const title=await setting(env,"storefront_menu_title","Pilih layanan yang ingin dibeli");
+  const description=await setting(env,"storefront_menu_description","Pilih layanan Robux atau Limited Item.");
+  const banner=await setting(env,"storefront_menu_banner","");
+  const old=await setting(env,"storefront_menu_message_id","");
+  const components=[];
+  if (banner.toLowerCase().startsWith("https://")) components.push({type:12,items:[{media:{url:banner},description:"Store banner"}]});
+  components.push({type:10,content:("## "+title+"\n"+description).slice(0,4000)});
+  components.push({type:1,components:[
+    {type:2,style:1,label:"Robux",custom_id:"storefront_buy_robux"},
+    {type:2,style:2,label:"Limited Item",custom_id:"storefront_buy_limited"}
+  ]});
+  const payload={flags:32768,allowed_mentions:{parse:[]},components:[{type:17,accent_color:0x5865F2,components}]};
+  let message;
+  if (old) {
+    try {
+      message=await discordApi("/channels/"+channel+"/messages/"+old,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)});
+    } catch (error) {
+      if (error.status!==404) throw error;
+    }
+  }
+  if (!message) message=await discordApi("/channels/"+channel+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
+  await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('storefront_menu_message_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(message.id).run();
+  return message;
+}
+
+export async function handleStorefrontInteraction(env, interaction, ctx) {
+  const type=interaction.type;
+  const customId=String(interaction.data?.custom_id || "");
+  const user=interaction.member?.user || interaction.user || {};
+  const userId=String(user.id || "");
+
+  if (type===2 && interaction.data?.name==="storefront_menu_sync") {
+    try {
+      await syncStorefrontMenu(env);
+      return reply("Main Menu berhasil disinkronkan. Pesan lama diperbarui jika masih tersedia.");
+    } catch (error) {
+      return reply(error.message || "Gagal menyinkronkan Main Menu.");
+    }
+  }
+
+  if (type===3 && customId==="storefront_buy_robux") {
+    return modal("storefront_robux_modal","Pembelian Robux",[
+      {id:"roblox_username",label:"Username Roblox",min:3,max:20},
+      {id:"robux_amount",label:"Jumlah Robux",min:1,max:9,placeholder:"Contoh: 1000"},
+      {id:"discount_code",label:"Kode diskon (opsional)",required:false,max:32}
+    ]);
+  }
+
+  if (type===3 && customId==="storefront_buy_limited") {
+    return modal("storefront_limited_modal","Pembelian Limited Item",[
+      {id:"roblox_username",label:"Username Roblox",min:3,max:20},
+      {id:"item_name",label:"Nama Limited Item",min:2,max:100},
+      {id:"quantity",label:"Jumlah",min:1,max:4,placeholder:"1"},
+      {id:"discount_code",label:"Kode diskon (opsional)",required:false,max:32}
+    ]);
+  }
+
+  if (type===5 && (customId==="storefront_robux_modal" || customId==="storefront_limited_modal")) {
+    const roblox=getValue(interaction,"roblox_username");
+    const code=getValue(interaction,"discount_code");
+    if (!/^[A-Za-z0-9_]{3,20}$/.test(roblox)) return reply("Username Roblox tidak valid. Gunakan 3-20 karakter huruf, angka, atau underscore.");
+    const check=await coupon(env,code);
+    if (!check.ok) return reply(check.error);
+
+    let data;
+    let ticketType;
+    if (customId==="storefront_robux_modal") {
+      const amount=Number(getValue(interaction,"robux_amount"));
+      if (!Number.isSafeInteger(amount) || amount<1 || amount>100000000) return reply("Jumlah Robux harus bilangan bulat 1 sampai 100.000.000.");
+      data={roblox_username:roblox,robux_amount:amount,discount_code:check.code};
+      ticketType="robux";
+    } else {
+      const itemName=getValue(interaction,"item_name");
+      const quantity=Number(getValue(interaction,"quantity") || 1);
+      if (itemName.length<2 || itemName.length>100) return reply("Nama Limited Item wajib diisi, maksimal 100 karakter.");
+      if (!Number.isSafeInteger(quantity) || quantity<1 || quantity>1000) return reply("Jumlah item harus bilangan bulat 1 sampai 1.000.");
+      data={roblox_username:roblox,item_name:itemName,quantity,discount_code:check.code};
+      ticketType="limited_item";
+    }
+
+    ctx.waitUntil(
+      createTicket(env,interaction,ticketType,data)
+        .then(ticket=>followup(env,interaction,{content:"Tiket berhasil dibuat: <#"+ticket.channel+">. ID #"+ticket.id}))
+        .catch(error=>{
+          console.error("Storefront ticket creation failed",error);
+          return followup(env,interaction,{content:"Gagal membuat tiket: "+String(error.message || "Kesalahan server").slice(0,300)}).catch(()=>{});
+        })
+    );
+    return Response.json({type:5,data:{flags:64}});
+  }
+
+  if (type===3 && customId.startsWith("storefront_claim:")) {
+    const id=customId.slice("storefront_claim:".length);
+    if (!await isAdmin(env,userId)) return reply("Hanya Admin terdaftar yang dapat Claim tiket.");
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND ticket_channel_id=?").bind(id,interaction.channel_id).first();
+    if (!ticket) return reply("Tiket tidak ditemukan.");
+    const check=await coupon(env,ticket.discount_code);
+    if (!check.ok) return reply(check.error+" Minta pembeli membuat tiket baru tanpa kode tersebut.");
+    const subtotal= ticket.ticket_type==="robux" ? Number(ticket.robux_amount)*13 : 0;
+    const discount= ticket.ticket_type==="robux" ? Math.round(subtotal*check.percent/100) : 0;
+    const total=subtotal-discount;
+    const nextStatus=ticket.ticket_type==="limited_item" ? "awaiting_price" : "awaiting_buyer_confirmation";
+    const claimed=await env.DB.prepare(
+      "UPDATE storefront_tickets SET claimed_by=?,claimed_at=CURRENT_TIMESTAMP,status=?,subtotal_idr=?,code_discount_percent=?,code_discount_idr=?,total_idr=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND ticket_channel_id=? AND claimed_by IS NULL AND status='awaiting_claim'"
+    ).bind(userId,nextStatus,subtotal,check.percent,discount,total,id,interaction.channel_id).run();
+    if (Number(claimed.meta?.changes || 0)!==1) return reply("Tiket sudah di-Claim Admin lain atau sudah diproses.");
+
+    await discordApi("/channels/"+interaction.channel_id+"/messages/"+interaction.message.id,env.DISCORD_BOT_TOKEN,{
+      method:"PATCH",body:JSON.stringify({components:[]})
+    }).catch(error=>console.error("Could not disable claim button",error));
+
+    if (ticket.ticket_type==="limited_item") {
+      await discordApi("/channels/"+interaction.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
+        method:"POST",
+        body:JSON.stringify({
+          content:"<@"+userId+"> telah Claim tiket ini. Admin yang mengambil tiket dapat menentukan harga satuan item.",
+          components:[{type:1,components:[{type:2,style:1,label:"Tetapkan Harga",custom_id:"storefront_set_price:"+id}]}],
+          allowed_mentions:{parse:[]}
+        })
+      });
+      return reply("Tiket berhasil di-Claim. Silakan tentukan harga satuan Limited Item.");
+    }
+
+    const pricedTicket={...ticket,subtotal_idr:subtotal};
+    await sendPriceQuote(env,interaction.channel_id,pricedTicket,total,check.percent,discount);
+    return reply("Tiket berhasil di-Claim. Rincian harga Robux dikirim ke tiket.");
+  }
+
+  if (type===3 && customId.startsWith("storefront_set_price:")) {
+    const id=customId.slice("storefront_set_price:".length);
+    if (!await isAdmin(env,userId)) return reply("Akses ditolak. Hanya Admin terdaftar yang dapat menentukan harga.");
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND ticket_channel_id=? AND claimed_by=? AND status='awaiting_price'").bind(id,interaction.channel_id,userId).first();
+    if (!ticket) return reply("Tiket tidak ditemukan atau bukan hasil Claim kamu.");
+    return modal("storefront_price_modal:"+id,"Tetapkan Harga Limited Item",[
+      {id:"unit_price",label:"Harga satuan (Rupiah)",min:1,max:12,placeholder:"Contoh: 150000"}
+    ]);
+  }
+
+  if (type===5 && customId.startsWith("storefront_price_modal:")) {
+    const id=customId.slice("storefront_price_modal:".length);
+    if (!await isAdmin(env,userId)) return reply("Akses ditolak.");
+    const price=Number(getValue(interaction,"unit_price"));
+    if (!Number.isSafeInteger(price) || price<1 || price>100000000000) return reply("Harga satuan harus bilangan bulat positif.");
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND claimed_by=? AND status='awaiting_price'").bind(id,userId).first();
+    if (!ticket) return reply("Tiket tidak valid atau sudah diproses.");
+    const check=await coupon(env,ticket.discount_code);
+    if (!check.ok) return reply(check.error+" Minta pembeli membuat tiket baru tanpa kode tersebut.");
+    const subtotal=price*Number(ticket.quantity);
+    if (!Number.isSafeInteger(subtotal)) return reply("Total harga item terlalu besar.");
+    const discount=Math.round(subtotal*check.percent/100);
+    const total=subtotal-discount;
+    const update=await env.DB.prepare(
+      "UPDATE storefront_tickets SET unit_price_idr=?,subtotal_idr=?,code_discount_percent=?,code_discount_idr=?,total_idr=?,status='awaiting_buyer_confirmation',updated_at=CURRENT_TIMESTAMP WHERE id=? AND claimed_by=? AND status='awaiting_price'"
+    ).bind(price,subtotal,check.percent,discount,total,id,userId).run();
+    if (Number(update.meta?.changes || 0)!==1) return reply("Harga gagal disimpan. Tiket mungkin sudah diproses.");
+    const updatedTicket={...ticket,unit_price_idr:price,subtotal_idr:subtotal};
+    await sendPriceQuote(env,interaction.channel_id,updatedTicket,total,check.percent,discount);
+    return reply("Harga berhasil dikirim ke pembeli untuk dikonfirmasi.");
+  }
+
+  if (type===3 && customId.startsWith("storefront_confirm:")) {
+    const id=customId.slice("storefront_confirm:".length);
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=? AND ticket_channel_id=? AND status='awaiting_buyer_confirmation'").bind(id,userId,interaction.channel_id).first();
+    if (!ticket) return reply("Tiket tidak ditemukan atau bukan milikmu.");
+    const consumed=await consumeCouponAndConfirm(env,ticket);
+    if (!consumed.ok) return reply(consumed.error);
+    const paymentTicket={...ticket,status:"pending_payment"};
+    await showPaymentInstructions(env,interaction,paymentTicket);
+    return reply("Harga dikonfirmasi. Instruksi pembayaran sudah dikirim ke tiket.");
+  }
+
+  if (type===3 && customId.startsWith("storefront_payment:")) {
+    const parts=customId.split(":");
+    const methodId=parts[1];
+    const id=parts[2];
+    const ticket=await env.DB.prepare("SELECT id FROM storefront_tickets WHERE id=? AND buyer_id=? AND ticket_channel_id=? AND status='pending_payment'").bind(id,userId,interaction.channel_id).first();
+    if (!ticket) return reply("Metode pembayaran hanya dapat dibuka oleh pemilik tiket.");
+    const raw=await setting(env,"payment_methods_json","[]");
+    let methods=[];
+    try { methods=JSON.parse(raw); if (!Array.isArray(methods)) methods=[]; } catch {}
+    const method=methods.find(item=>String(item.id)===methodId);
+    if (!method) return reply("Metode pembayaran tidak tersedia.");
+    return reply((method.name || "Metode pembayaran")+"\n"+(method.instructions || "Ikuti instruksi pembayaran dari Admin.")+(method.image ? "\n"+String(method.image).slice(0,1800) : ""));
+  }
+
+  if (type===3 && customId.startsWith("storefront_proof:")) {
+    const id=customId.slice("storefront_proof:".length);
+    const ticket=await env.DB.prepare("SELECT id FROM storefront_tickets WHERE id=? AND buyer_id=? AND ticket_channel_id=? AND status='pending_payment'").bind(id,userId,interaction.channel_id).first();
+    if (!ticket) return reply("Tiket tidak ditemukan atau sudah diproses.");
+    return modal("storefront_proof_modal:"+id,"Kirim Bukti Pembayaran",[
+      {id:"proof_url",label:"Link gambar bukti pembayaran",min:10,max:500,placeholder:"https://..."}
+    ]);
+  }
+
+  if (type===5 && customId.startsWith("storefront_proof_modal:")) {
+    const id=customId.slice("storefront_proof_modal:".length);
+    const proofUrl=getValue(interaction,"proof_url");
+    if (!/^https:\/\//i.test(proofUrl)) return reply("Link bukti pembayaran harus menggunakan HTTPS.");
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=? AND ticket_channel_id=? AND status='pending_payment'").bind(id,userId,interaction.channel_id).first();
+    if (!ticket) return reply("Tiket tidak valid atau sudah diproses.");
+    const buyerChannel=await setting(env,"buyer_list_channel_id");
+    if (!/^[0-9]{15,22}$/.test(buyerChannel)) return reply("Buyer List Channel belum dikonfigurasi. Hubungi Admin.");
+    const changed=await env.DB.prepare(
+      "UPDATE storefront_tickets SET proof_url=?,status='proof_submitted',updated_at=CURRENT_TIMESTAMP WHERE id=? AND buyer_id=? AND status='pending_payment'"
+    ).bind(proofUrl,id,userId).run();
+    if (Number(changed.meta?.changes || 0)!==1) return reply("Bukti gagal disimpan. Tiket mungkin sudah diproses.");
+    try {
+      await sendProofToOwner(env,ticket,proofUrl);
+    } catch (error) {
+      await env.DB.prepare("UPDATE storefront_tickets SET proof_url='',status='pending_payment',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'").bind(id).run().catch(()=>{});
+      console.error("Storefront proof forwarding failed",error);
+      return reply("Bukti belum berhasil diteruskan ke Owner. Coba kirim ulang beberapa saat lagi.");
+    }
+    return reply("Bukti pembayaran berhasil diteruskan ke Buyer List untuk diperiksa Owner.");
+  }
+
+  if (type===3 && (customId.startsWith("storefront_paid:") || customId.startsWith("storefront_failed:"))) {
+    const id=customId.split(":")[1];
+    if (!await isOwner(env,userId)) return reply("Hanya Owner yang dapat memutuskan pembayaran.");
+    const success=customId.startsWith("storefront_paid:");
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND status='proof_submitted'").bind(id).first();
+    if (!ticket) return reply("Tiket sudah diproses atau tidak ditemukan.");
+    const nextStatus=success ? "completed" : "cancelled";
+    const decision=await env.DB.prepare(
+      "UPDATE storefront_tickets SET status=?,owner_decision_by=?,owner_decision_at=CURRENT_TIMESTAMP,completed_at=CASE WHEN ?='completed' THEN CURRENT_TIMESTAMP ELSE completed_at END,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'"
+    ).bind(nextStatus,userId,nextStatus,id).run();
+    if (Number(decision.meta?.changes || 0)!==1) return reply("Tiket sudah diputuskan sebelumnya.");
+    const notice=success
+      ? "Pembayaran diterima. Pesanan #"+id+" selesai. Terima kasih!"
+      : "Pembayaran untuk pesanan #"+id+" ditolak Owner. Hubungi Admin jika ada kesalahan.";
+    await discordApi("/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
+      method:"POST",body:JSON.stringify({content:notice,allowed_mentions:{parse:[]}})
+    }).catch(error=>console.error("Could not notify storefront ticket",error));
+    if (success) {
+      try {
+        await notifyBuyerForReview(env,ticket);
+      } catch (error) {
+        console.error("Storefront review DM failed",error);
+        await discordApi("/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
+          method:"POST",body:JSON.stringify({content:"Pembayaran telah diterima. Admin belum berhasil mengirim DM rating. Silakan hubungi Owner untuk memberikan ulasan."})
+        }).catch(()=>{});
+      }
+    } else {
+      await discordApi("/users/@me/channels",env.DISCORD_BOT_TOKEN,{
+        method:"POST",body:JSON.stringify({recipient_id:ticket.buyer_id})
+      }).then(dm=>discordApi("/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{
+        method:"POST",body:JSON.stringify({content:notice})
+      })).catch(error=>console.error("Could not DM payment rejection",error));
+    }
+    return reply(success ? "Pembayaran dikonfirmasi. Pesanan selesai dan pembeli diminta memberi rating." : "Pembayaran ditandai gagal. Pembeli sudah diberi pemberitahuan.");
+  }
+
+  if (type===3 && customId.startsWith("storefront_review:")) {
+    const id=customId.slice("storefront_review:".length);
+    const ticket=await env.DB.prepare("SELECT id FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='completed'").bind(id,userId).first();
+    if (!ticket) return reply("Tiket selesai tidak ditemukan atau bukan milikmu.");
+    return modal("storefront_review_modal:"+id,"Rating Pembelian",[
+      {id:"rating",label:"Rating 1 sampai 5",min:1,max:1,placeholder:"5"},
+      {id:"comment",label:"Komentar (opsional)",required:false,max:500,paragraph:true}
+    ]);
+  }
+
+  if (type===5 && customId.startsWith("storefront_review_modal:")) {
+    const id=customId.slice("storefront_review_modal:".length);
+    const rating=Number(getValue(interaction,"rating"));
+    const comment=getValue(interaction,"comment").slice(0,500);
+    const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='completed'").bind(id,userId).first();
+    if (!ticket || !Number.isInteger(rating) || rating<1 || rating>5) return reply("Rating tidak valid atau tiket bukan milikmu.");
+    const saved=await env.DB.prepare(
+      "INSERT INTO storefront_reviews(ticket_id,buyer_id,buyer_name,rating,comment) VALUES(?,?,?,?,?) ON CONFLICT(ticket_id) DO NOTHING"
+    ).bind(id,userId,ticket.buyer_name,rating,comment).run();
+    if (Number(saved.meta?.changes || 0)!==1) return reply("Rating untuk tiket ini sudah pernah dikirim.");
+    const reviewChannel=await setting(env,"review_channel_id");
+    if (/^[0-9]{15,22}$/.test(reviewChannel)) {
+      const message=await discordApi("/channels/"+reviewChannel+"/messages",env.DISCORD_BOT_TOKEN,{
+        method:"POST",
+        body:JSON.stringify({
+          embeds:[{
+            title:"Review Pembelian",
+            color:0x5865F2,
+            description:"⭐".repeat(rating)+"\n"+(comment || "Tanpa komentar"),
+            fields:[
+              {name:"Pembeli",value:ticket.buyer_name || "Buyer",inline:true},
+              {name:"Produk",value:ticket.ticket_type==="robux" ? Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux" : ticket.item_name+" × "+ticket.quantity,inline:true}
+            ],
+            footer:{text:"Ticket #"+id}
+          }],
+          allowed_mentions:{parse:[]}
+        })
+      });
+      await env.DB.prepare("UPDATE storefront_reviews SET published_message_id=? WHERE ticket_id=?").bind(message.id,id).run();
+    }
+    return reply("Terima kasih! Rating kamu tersimpan.");
+  }
+
+  return null;
+}
+
+async function followup(env, interaction, payload) {
+  const applicationId=env.DISCORD_APPLICATION_ID || interaction.application_id;
+  const response=await fetch("https://discord.com/api/v10/webhooks/"+applicationId+"/"+interaction.token,{
+    method:"POST",
+    headers:{"Content-Type":"application/json"},
+    body:JSON.stringify(payload)
+  });
+  if (!response.ok) throw new Error("Discord follow-up failed: HTTP "+response.status);
+}
