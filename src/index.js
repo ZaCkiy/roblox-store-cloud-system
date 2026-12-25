@@ -4,6 +4,7 @@ import { buildDashboardEmbed, dashboardData, rupiah, syncMemberCount } from "./s
 import { verifyUserPassword } from "./users.js";
 import { handlePurchaseInteraction, purchaseModalResponse } from "./purchases.js";
 import { handleStorefrontInteraction, syncStorefrontMenu } from "./storefront.js";
+import { BUTTON_DEFINITIONS, TEXT_DEFINITIONS, getUiConfig } from "./ui-config.js";
 
 const json = (data, status=200, headers={}) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", ...headers }
@@ -49,7 +50,7 @@ async function adminApi(request, env, url) {
   }
   const session = await adminAuth(request, env);
   if (!session) return json({ error:"Sesi admin tidak valid." }, 401);
-  const ownerOnly = ["/api/storefront/menu/publish","/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes","/api/storefront/menu/sync"];
+  const ownerOnly = ["/api/storefront/menu/publish","/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes","/api/storefront/menu/sync","/api/ui-config"];
   if (ownerOnly.some(path => url.pathname === path || url.pathname.startsWith(path + "/")) && !["owner","admin"].includes(session.role)) {
     return json({error:"Akses ditolak. Hanya owner/admin yang dapat mengubah konfigurasi ini."},403);
   }
@@ -97,7 +98,8 @@ async function adminApi(request, env, url) {
       buyerListChannel: Boolean(d.settings.buyer_list_channel_id)
     };
     const paymentMethodsRow=await env.DB.prepare("SELECT value FROM settings WHERE key='payment_methods_json'").first();let paymentMethods=[];try{paymentMethods=JSON.parse(paymentMethodsRow?.value||"[]");if(!Array.isArray(paymentMethods))paymentMethods=[];}catch{}
-    return json({ paymentMethods, data:d, products:products.results, discountCodes:discountCodes.results, commands, admins:admins.results, permissions:permissions.results, templates:templates.results, transactions:transactions.results, transactionPlayers:transactionPlayers.results, fields:fields.results, integrations });
+    const uiConfig=await getUiConfig(env);
+    return json({ uiConfig, paymentMethods, data:d, products:products.results, discountCodes:discountCodes.results, commands, admins:admins.results, permissions:permissions.results, templates:templates.results, transactions:transactions.results, transactionPlayers:transactionPlayers.results, fields:fields.results, integrations });
   }
   if (url.pathname === "/api/settings" && request.method === "POST") {
     const b = await request.json();
@@ -206,6 +208,27 @@ async function adminApi(request, env, url) {
     const ids=Array.isArray(b.user_ids)?[...new Set(b.user_ids.map(String))]:[];
     await env.DB.prepare("INSERT INTO command_permissions(command_name,access_type,user_ids) VALUES(?,?,?) ON CONFLICT(command_name) DO UPDATE SET access_type=excluded.access_type,user_ids=excluded.user_ids,updated_at=CURRENT_TIMESTAMP").bind(b.command_name,b.access_type,JSON.stringify(ids)).run();
     return json({ok:true});
+  }
+  if (url.pathname === "/api/ui-config" && request.method === "POST") {
+    const b=await request.json().catch(()=>({}));
+    const buttonKeys=new Set(BUTTON_DEFINITIONS.map(x=>x.key)),textDefs=new Map(TEXT_DEFINITIONS.map(x=>[x.key,x]));
+    if(!b.buttons||typeof b.buttons!=="object"||Array.isArray(b.buttons)||!b.texts||typeof b.texts!=="object"||Array.isArray(b.texts))return json({error:"Format konfigurasi tombol dan teks tidak valid."},400);
+    const buttons={},texts={};
+    for(const [key,value] of Object.entries(b.buttons)){
+      if(!buttonKeys.has(key)||!value||typeof value!=="object")return json({error:"Key tombol tidak dikenal: "+key},400);
+      const label=String(value.label??""),icon=String(value.icon??"");
+      if(label.length>100||icon.length>100)return json({error:"Label maksimal 100 karakter dan icon maksimal 100 karakter."},400);
+      buttons[key]={label,icon};
+    }
+    for(const [key,value] of Object.entries(b.texts)){
+      const def=textDefs.get(key);if(!def||typeof value!=="string"||value.length>def.maxLength)return json({error:"Teks tidak valid atau melewati batas: "+key},400);
+      texts[key]=value;
+    }
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('button_config_json',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(JSON.stringify(buttons)),
+      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('ui_texts_json',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(JSON.stringify(texts))
+    ]);
+    return json({ok:true,uiConfig:await getUiConfig(env)});
   }
   if (url.pathname === "/api/payment-methods" && request.method === "POST") {
     const b=await request.json();
