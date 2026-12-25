@@ -534,6 +534,15 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     }
   }
 
+  if (type===3 && (customId==="storefront_buy_robux" || customId==="storefront_buy_limited")) {
+    const enabled=await setting(env,"main_menu_enabled","1");
+    if(enabled==="0") {
+      const ui=await getUiConfig(env);
+      const notice=String(ui.texts.main_menu_disabled_notice||"Free usage ran out. Get Premium for more usage.").slice(0,1900);
+      return reply(notice);
+    }
+  }
+
   if (type===3 && customId==="storefront_buy_robux") {
     return modal("storefront_robux_modal","Pembelian Robux",[
       {id:"roblox_username",label:"Username Roblox",min:3,max:20},
