@@ -244,11 +244,23 @@ async function showPaymentInstructions(env, interaction, ticket) {
   await sendDiscord(env,"/channels/"+interaction.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
     method:"POST",
     body:JSON.stringify({
-      content:"**"+renderText(ui.texts.payment_panel_title,{order_id:ticket.id})+"**\nHarga disetujui. Total pembayaran: **"+rupiah(ticket.total_idr)+"**\n\n"+intro+"\n"+after,
+      content:"**"+renderText(ui.texts.payment_panel_title,{order_id:ticket.id})+"**\nPembeli: <@"+ticket.buyer_id+">\nTicket ID: #"+ticket.id+"\nHarga disetujui. Total pembayaran: **"+rupiah(ticket.total_idr)+"**\n\n"+intro+"\n"+after,
       components:rows,
       allowed_mentions:{parse:[]}
     })
   });
+}
+
+async function rollbackBuyerConfirmation(env,ticket) {
+  const reverted=await env.DB.prepare(
+    "UPDATE storefront_tickets SET status='awaiting_buyer_confirmation',updated_at=CURRENT_TIMESTAMP WHERE id=? AND buyer_id=? AND status='pending_payment'"
+  ).bind(ticket.id,ticket.buyer_id).run();
+  if(Number(reverted.meta?.changes || 0)!==1) return false;
+  if(ticket.discount_code) {
+    const code=await env.DB.prepare("SELECT id FROM discount_codes WHERE code=? COLLATE NOCASE").bind(ticket.discount_code).first();
+    if(code) await env.DB.prepare("UPDATE discount_codes SET used_count=MAX(used_count-1,0) WHERE id=? AND used_count>0").bind(code.id).run();
+  }
+  return true;
 }
 
 async function consumeCouponAndConfirm(env, ticket) {
@@ -515,7 +527,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
       return reply("Harga tersimpan, tetapi DM pembeli gagal dikirim. Minta pembeli membuka DM dari server, lalu tekan Tetapkan Harga lagi.");
     }
     return Response.json({type:4,data:{
-      content:priceQuoteLines(updatedTicket,total,check.percent,discount).join("\n")+"\n\nRincian harga sudah dikirim ke DM pembeli. Panel ini hanya terlihat oleh kamu.",
+      content:"**Penetapan harga berhasil disimpan.**\nAdmin penanggung jawab: <@"+userId+">\nTicket ID: #"+id+"\n"+priceQuoteLines(updatedTicket,total,check.percent,discount).join("\n")+"\n\nRincian harga sudah dikirim ke DM pembeli. Panel dan rincian ini hanya terlihat oleh Admin yang melakukan Claim.",
       flags:64,
       allowed_mentions:{parse:[]}
     }});
@@ -528,8 +540,19 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     const consumed=await consumeCouponAndConfirm(env,ticket);
     if (!consumed.ok) return reply(consumed.error);
     const paymentTicket={...ticket,status:"pending_payment"};
-    await showPaymentInstructions(env,{...interaction,channel_id:ticket.ticket_channel_id},paymentTicket);
-    return reply("Harga dikonfirmasi. Instruksi pembayaran sudah dikirim ke tiket.");
+    try {
+      await showPaymentInstructions(env,{...interaction,channel_id:ticket.ticket_channel_id},paymentTicket);
+    } catch(error) {
+      console.error("Payment instructions delivery failed",error);
+      const reverted=await rollbackBuyerConfirmation(env,ticket).catch(rollbackError=>{
+        console.error("Buyer confirmation rollback failed",rollbackError);
+        return false;
+      });
+      return reply(reverted
+        ? "Harga belum dapat diproses karena instruksi pembayaran gagal dikirim. Status dikembalikan. Tekan Konfirmasi Harga lagi beberapa saat."
+        : "Instruksi pembayaran gagal dikirim dan status tiket perlu diperiksa Admin. Hubungi Admin sebelum melakukan pembayaran.");
+    }
+    return reply("Harga berhasil dikonfirmasi. Buka kembali tiket <#"+ticket.ticket_channel_id+"> untuk memilih metode pembayaran dan mengirim bukti pembayaran.");
   }
 
   if (type===3 && customId.startsWith("storefront_payment:")) {
