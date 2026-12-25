@@ -1,5 +1,11 @@
 import { discordApi } from "./discord.js";
 import { rupiah } from "./store.js";
+import { applyButtonConfig } from "./ui-config.js";
+
+async function sendDiscord(env,path,token,options={}) {
+  if(options.body && typeof options.body==="string") { const payload=JSON.parse(options.body); options={...options,body:JSON.stringify(await applyButtonConfig(env,payload))}; }
+  return discordApi(path,token,options);
+}
 
 const reply = content => Response.json({type:4,data:{content,flags:64,allowed_mentions:{parse:[]}}});
 const values = interaction => (interaction.data?.components || []).flatMap(row => row.components || []);
@@ -90,15 +96,15 @@ async function createTicket(env, interaction, type, data) {
 
   const prefix=type==="robux" ? "robux-" : "limited-";
   const suffix=String(user.username || "buyer").toLowerCase().replace(/[^a-z0-9-]/g,"-").replace(/-+/g,"-").slice(0,55) || "buyer";
-  const thread=await discordApi("/channels/"+parent+"/threads",env.DISCORD_BOT_TOKEN,{
+  const thread=await sendDiscord(env,"/channels/"+parent+"/threads",env.DISCORD_BOT_TOKEN,{
     method:"POST",
     body:JSON.stringify({name:(prefix+suffix).slice(0,100),type:12,invitable:false,auto_archive_duration:1440})
   });
   const id=ticketId();
   try {
-    await discordApi("/channels/"+thread.id+"/thread-members/"+user.id,env.DISCORD_BOT_TOKEN,{method:"PUT",body:"{}"});
+    await sendDiscord(env,"/channels/"+thread.id+"/thread-members/"+user.id,env.DISCORD_BOT_TOKEN,{method:"PUT",body:"{}"});
     for (const adminId of admins) {
-      await discordApi("/channels/"+thread.id+"/thread-members/"+adminId,env.DISCORD_BOT_TOKEN,{method:"PUT",body:"{}"});
+      await sendDiscord(env,"/channels/"+thread.id+"/thread-members/"+adminId,env.DISCORD_BOT_TOKEN,{method:"PUT",body:"{}"});
     }
 
     const item=type==="limited_item" ? data.item_name : "Robux";
@@ -112,7 +118,7 @@ async function createTicket(env, interaction, type, data) {
     const summary=type==="robux"
       ? "Jumlah: **"+data.robux_amount.toLocaleString("id-ID")+" Robux**\nEstimasi harga: **"+rupiah(data.robux_amount*13)+"**"
       : "Item: **"+item+"**\nJumlah: **"+data.quantity+"**\nHarga satuan akan ditentukan Admin.";
-    await discordApi("/channels/"+thread.id+"/messages",env.DISCORD_BOT_TOKEN,{
+    await sendDiscord(env,"/channels/"+thread.id+"/messages",env.DISCORD_BOT_TOKEN,{
       method:"POST",
       body:JSON.stringify({
         content:"<@"+user.id+"> tiket **#"+id+"** berhasil dibuat.\nUsername Roblox: **"+data.roblox_username+"**\n"+summary+"\nKode diskon: **"+(data.discount_code || "Tidak ada")+"**\n\nAdmin dapat mengambil tiket melalui tombol Claim. Setelah harga disetujui, pembeli dapat melanjutkan pembayaran.",
@@ -123,7 +129,7 @@ async function createTicket(env, interaction, type, data) {
     return {id,channel:thread.id};
   } catch (error) {
     await env.DB.prepare("DELETE FROM storefront_tickets WHERE id=?").bind(id).run().catch(()=>{});
-    await discordApi("/channels/"+thread.id,env.DISCORD_BOT_TOKEN,{method:"DELETE"}).catch(()=>{});
+    await sendDiscord(env,"/channels/"+thread.id,env.DISCORD_BOT_TOKEN,{method:"DELETE"}).catch(()=>{});
     throw error;
   }
 }
@@ -135,7 +141,7 @@ async function sendPriceQuote(env, channelId, ticket, total, discountPercent, di
   lines.push("Subtotal: "+rupiah(ticket.subtotal_idr));
   lines.push("Diskon kode: -"+rupiah(discountAmount)+" ("+discountPercent+"%)");
   lines.push("Total bayar: **"+rupiah(total)+"**");
-  await discordApi("/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{
+  await sendDiscord(env,"/channels/"+channelId+"/messages",env.DISCORD_BOT_TOKEN,{
     method:"POST",
     body:JSON.stringify({
       content:lines.join("\n")+"\n\nPembeli, periksa harga lalu konfirmasi jika setuju.",
@@ -164,7 +170,7 @@ async function showPaymentInstructions(env, interaction, ticket) {
     });
   }
   rows.push({type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"storefront_proof:"+ticket.id}]});
-  await discordApi("/channels/"+interaction.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
+  await sendDiscord(env,"/channels/"+interaction.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
     method:"POST",
     body:JSON.stringify({
       content:"Harga disetujui. Total pembayaran: **"+rupiah(ticket.total_idr)+"**\n\n"+intro+"\n"+after,
@@ -235,10 +241,10 @@ async function sendProofToOwner(env, ticket, attachment, bytes) {
 }
 
 async function notifyBuyerForReview(env, ticket) {
-  const dm=await discordApi("/users/@me/channels",env.DISCORD_BOT_TOKEN,{
+  const dm=await sendDiscord(env,"/users/@me/channels",env.DISCORD_BOT_TOKEN,{
     method:"POST",body:JSON.stringify({recipient_id:ticket.buyer_id})
   });
-  await discordApi("/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{
+  await sendDiscord(env,"/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{
     method:"POST",
     body:JSON.stringify({
       content:"Terima kasih sudah berbelanja! Berikan rating untuk tiket #"+ticket.id+".",
@@ -266,12 +272,12 @@ export async function syncStorefrontMenu(env) {
   let message;
   if (old) {
     try {
-      message=await discordApi("/channels/"+channel+"/messages/"+old,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)});
+      message=await sendDiscord(env,"/channels/"+channel+"/messages/"+old,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)});
     } catch (error) {
       if (error.status!==404) throw error;
     }
   }
-  if (!message) message=await discordApi("/channels/"+channel+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
+  if (!message) message=await sendDiscord(env,"/channels/"+channel+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
   await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('storefront_menu_message_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(message.id).run();
   return message;
 }
@@ -358,12 +364,12 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     ).bind(userId,nextStatus,subtotal,check.percent,discount,total,id,interaction.channel_id).run();
     if (Number(claimed.meta?.changes || 0)!==1) return reply("Tiket sudah di-Claim Admin lain atau sudah diproses.");
 
-    await discordApi("/channels/"+interaction.channel_id+"/messages/"+interaction.message.id,env.DISCORD_BOT_TOKEN,{
+    await sendDiscord(env,"/channels/"+interaction.channel_id+"/messages/"+interaction.message.id,env.DISCORD_BOT_TOKEN,{
       method:"PATCH",body:JSON.stringify({components:[]})
     }).catch(error=>console.error("Could not disable claim button",error));
 
     if (ticket.ticket_type==="limited_item") {
-      await discordApi("/channels/"+interaction.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
+      await sendDiscord(env,"/channels/"+interaction.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
         method:"POST",
         body:JSON.stringify({
           content:"<@"+userId+"> telah Claim tiket ini. Admin yang mengambil tiket dapat menentukan harga satuan item.",
@@ -507,7 +513,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     const notice=success
       ? "Pembayaran diterima. Pesanan #"+id+" selesai. Terima kasih!"
       : "Pembayaran untuk pesanan #"+id+" ditolak Owner. Hubungi Admin jika ada kesalahan.";
-    await discordApi("/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
+    await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
       method:"POST",body:JSON.stringify({content:notice,allowed_mentions:{parse:[]}})
     }).catch(error=>console.error("Could not notify storefront ticket",error));
     if (success) {
@@ -515,14 +521,14 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
         await notifyBuyerForReview(env,ticket);
       } catch (error) {
         console.error("Storefront review DM failed",error);
-        await discordApi("/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
+        await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
           method:"POST",body:JSON.stringify({content:"Pembayaran telah diterima. Admin belum berhasil mengirim DM rating. Silakan hubungi Owner untuk memberikan ulasan."})
         }).catch(()=>{});
       }
     } else {
-      await discordApi("/users/@me/channels",env.DISCORD_BOT_TOKEN,{
+      await sendDiscord(env,"/users/@me/channels",env.DISCORD_BOT_TOKEN,{
         method:"POST",body:JSON.stringify({recipient_id:ticket.buyer_id})
-      }).then(dm=>discordApi("/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{
+      }).then(dm=>sendDiscord(env,"/channels/"+dm.id+"/messages",env.DISCORD_BOT_TOKEN,{
         method:"POST",body:JSON.stringify({content:notice})
       })).catch(error=>console.error("Could not DM payment rejection",error));
     }
@@ -551,7 +557,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     if (Number(saved.meta?.changes || 0)!==1) return reply("Rating untuk tiket ini sudah pernah dikirim.");
     const reviewChannel=await setting(env,"review_channel_id");
     if (/^[0-9]{15,22}$/.test(reviewChannel)) {
-      const message=await discordApi("/channels/"+reviewChannel+"/messages",env.DISCORD_BOT_TOKEN,{
+      const message=await sendDiscord(env,"/channels/"+reviewChannel+"/messages",env.DISCORD_BOT_TOKEN,{
         method:"POST",
         body:JSON.stringify({
           embeds:[{
