@@ -682,7 +682,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
 
   if (type===3 && customId.startsWith("storefront_form_next:")) {
     const draftId=customId.slice("storefront_form_next:".length);
-    const draft=await env.DB.prepare("SELECT * FROM ticket_form_drafts WHERE id=? AND buyer_id=?").bind(draftId,userId).first().catch(()=>null);
+    const draft=await env.DB.prepare("SELECT * FROM ticket_form_drafts WHERE id=? AND buyer_id=? AND expires_at>?").bind(draftId,userId,Math.floor(Date.now()/1000)).first().catch(()=>null);
     if(!draft) return reply("Draft formulir tidak ditemukan atau sudah kedaluwarsa.");
     const category=await getCategoryBySlug(env,draft.category_slug);
     if(!category || Number(category.enabled)===0) return reply("Layanan ini sedang dinonaktifkan.");
@@ -716,7 +716,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
 
     let accumulated={};
     if(draftId) {
-      const draft=await env.DB.prepare("SELECT answers_json FROM ticket_form_drafts WHERE id=? AND buyer_id=?").bind(draftId,userId).first().catch(()=>null);
+      const draft=await env.DB.prepare("SELECT answers_json FROM ticket_form_drafts WHERE id=? AND buyer_id=? AND expires_at>?").bind(draftId,userId,Math.floor(Date.now()/1000)).first().catch(()=>null);
       if(draft?.answers_json) { try { accumulated=JSON.parse(draft.answers_json)||{}; } catch {} }
     }
     const {fieldsInStep,hasMore}=buildModalRowsForStep(category.fields,step);
@@ -934,8 +934,9 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     if (!ticket) return reply("Tiket tidak valid atau sudah diproses.");
     const snapshot=await getTicketSnapshot(env,id);
     const mode=snapshot?.pricing_mode||ticket.pricing_mode||"admin_per_unit";
-    const minPrice=mode==="manual_fee"?0:Number(snapshot?.pricing?.min_price_idr||1);
-    if (!Number.isSafeInteger(price) || price<minPrice || price>100000000000) return reply("Harga tidak valid (minimal "+rupiah(minPrice)+").");
+    const minPrice=mode==="manual_fee"?0:Number(snapshot?.pricing?.min_price_idr??1);
+    const maxPrice=Number(snapshot?.pricing?.max_price_idr??100000000000);
+    if (!Number.isSafeInteger(price) || price<minPrice || price>maxPrice) return reply("Harga tidak valid. Rentang yang diizinkan "+rupiah(minPrice)+" sampai "+rupiah(maxPrice)+".");
     const allowDiscount=Boolean(snapshot?.pricing?.allow_discount_code ?? (ticket.ticket_type==="robux" && ticket.service_slug==="robux_visend" || ticket.service_slug==="limited_item"));
     const check=allowDiscount ? await coupon(env,ticket.discount_code) : {ok:true,code:"",percent:0,id:null};
     if (!check.ok) return reply(check.error+" Minta pembeli membuat tiket baru tanpa kode tersebut.");
@@ -949,7 +950,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
       discountPercent:check.percent,
       allowDiscountCode:allowDiscount
     });
-    if (!calc.ok || calc.total_idr<0) return reply("Total harga pesanan terlalu besar atau tidak valid.");
+    if (!calc.ok || calc.total_idr<minPrice || calc.total_idr>maxPrice) return reply("Total harga berada di luar batas minimum atau maksimum layanan pada snapshot tiket.");
     const update=await env.DB.prepare(
       "UPDATE storefront_tickets SET unit_price_idr=?,subtotal_idr=?,code_discount_percent=?,code_discount_idr=?,total_idr=?,counteroffer_price_idr=CASE WHEN ?='buyer_proposal' THEN ? ELSE counteroffer_price_idr END,fee_idr=CASE WHEN ?='manual_fee' THEN ? ELSE fee_idr END,status='awaiting_buyer_confirmation',updated_at=CURRENT_TIMESTAMP WHERE id=? AND claimed_by=? AND status IN ('awaiting_price','awaiting_buyer_confirmation')"
     ).bind(calc.unit_price_idr,calc.subtotal_idr,calc.discount_percent,calc.discount_idr,calc.total_idr,mode,price,mode,price,id,userId).run();
