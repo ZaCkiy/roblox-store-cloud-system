@@ -492,8 +492,8 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
           method:"POST",
           body:JSON.stringify({
             content:renderText(ui.texts.welcome_thread_body,{
-              buyer:"**<@"+ticket.buyer_id+">**",
-              admin:"**<@"+userId+">**",
+              buyer:"<@"+ticket.buyer_id+">",
+              admin:"<@"+userId+">",
               order_id:id,
               service:ticket.ticket_type==="robux"?"Robux":"Limited Item",
               roblox_username:ticket.roblox_username
