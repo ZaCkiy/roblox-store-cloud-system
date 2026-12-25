@@ -55,7 +55,7 @@ export async function createButtonRenderer(env) {
     if(!button||button.type!==2)return button;
     const def=BUTTON_DEFINITIONS.find(x=>button.custom_id===x.match||button.custom_id?.startsWith(x.match));
     if(!def)return button;
-    const cfg=config.buttons[def.key]||def;let label=String(cfg.label??def.label),icon=String(cfg.icon??"");
+    const cfg=config.buttons[def.key]||def;let label=def.key==="payment_method"?String(button.label??""):String(cfg.label??def.label),icon=String(cfg.icon??"");
     const token=label.match(/\{?\s*:[A-Za-z0-9_]+:\s*\}?|<a?:[A-Za-z0-9_]+:\d{17,20}>/);
     if(!icon&&token){icon=token[0];label=label.replace(token[0],"").trim();}
     const emoji=icon?await resolve(icon):null;
