@@ -257,8 +257,10 @@ function paymentPanelV2(title, body, ticketId, actions, imageUrl="") {
     {type:10,content:String(body||"").slice(0,4000)}
   ];
   if(imageUrl) children.push({type:12,items:[{media:{url:imageUrl},description:"Gambar metode pembayaran"}]});
-  if(actions?.length) children.push({type:1,components:actions});
-  return [{type:17,accent_color:0x5865F2,components:children}];
+  const actionRows=actions?.length
+    ? (actions[0]?.type===1 ? actions : [{type:1,components:actions}])
+    : [];
+  return [{type:17,accent_color:0x5865F2,components:children},...actionRows];
 }
 
 function paymentMethodActions(ticketId) {
@@ -287,7 +289,6 @@ async function updatePaymentMethodPanel(env,interaction,method,ticketId) {
   const payload={
     flags:32768,
     content:null,
-    embeds:[],
     components:paymentPanelV2(name,body,ticketId,paymentMethodActions(ticketId)),
     allowed_mentions:{parse:[]}
   };
@@ -319,7 +320,7 @@ async function restorePaymentMethodsPanel(env,interaction,ticket) {
   const ui=await getUiConfig(env);
   const body="Ticket ID: #"+ticket.id+"\\nTotal pembayaran: **"+rupiah(ticket.total_idr)+"**\\n\\n"+intro+"\\n"+after;
   const payload={
-    flags:32768,content:null,embeds:[],
+    flags:32768,content:null,
     components:paymentPanelV2(renderText(ui.texts.payment_panel_title,{order_id:ticket.id}),body,ticket.id,paymentMethodRows(methods,ticket.id)),
     allowed_mentions:{parse:[]}
   };
