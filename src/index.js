@@ -60,7 +60,7 @@ async function adminApi(request, env, url) {
     catch (error) { return json({error:error.message||"Gagal sinkronisasi Main Menu."},400); }
   }
   if (url.pathname === "/api/storefront/claim-panel/sync" && request.method === "POST") {
-    try { const message = await syncClaimPanel(env); return json({ok:true,message_id:message.id,channel_id:message.channel_id}); }
+    try { const result = await syncClaimPanel(env); return json({ok:true,count:result.count,channel_id:result.channel_id}); }
     catch (error) { return json({error:error.message||"Gagal memperbarui Admin Claim Panel."},400); }
   }
   if (url.pathname === "/api/storefront/menu/publish" && request.method === "POST") {
