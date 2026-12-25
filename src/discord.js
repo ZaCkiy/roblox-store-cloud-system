@@ -89,7 +89,7 @@ export async function upsertStorefrontMenu(env) {
   const colorRaw = await read("dashboard_color");
   const color = /^[0-9a-fA-F]{6}$/.test(colorRaw) ? parseInt(colorRaw,16) : 0x5865F2;
   const embed = { title, description, color, footer:{text:"Roblox Store"} };
-  if (/^https:\\/\\//i.test(banner)) embed.image = {url:banner};
+  if (banner.toLowerCase().startsWith("https://")) embed.image = {url:banner};
   const payload = {
     embeds:[embed],
     components:[{type:1,components:[
