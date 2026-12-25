@@ -35,3 +35,43 @@ persist = true
 enabled = true
 head_sampling_rate = 1
 persist = true
+
+# Isolated non-production environment. Never points to production D1.
+[env.staging]
+name = "roblox-store-cloud-system-staging"
+workers_dev = true
+preview_urls = true
+
+[env.staging.assets]
+directory = "./public"
+binding = "ASSETS"
+not_found_handling = "single-page-application"
+
+[[env.staging.d1_databases]]
+binding = "DB"
+database_name = "roblox-store-db-staging"
+database_id = "0b6b070c-a1ce-4631-beb5-4a4d54714d7e"
+migrations_dir = "migrations"
+
+[env.staging.triggers]
+crons = []
+
+[env.staging.vars]
+APP_ENV = "staging"
+STORE_CURRENCY = "IDR"
+
+[env.staging.observability]
+enabled = true
+head_sampling_rate = 1
+redact_query_string = true
+
+[env.staging.observability.logs]
+enabled = true
+head_sampling_rate = 1
+invocation_logs = true
+persist = true
+
+[env.staging.observability.traces]
+enabled = true
+head_sampling_rate = 1
+persist = true
