@@ -5,6 +5,17 @@ const reply = content => Response.json({type:4,data:{content,flags:64,allowed_me
 const values = interaction => (interaction.data?.components || []).flatMap(row => row.components || []);
 const getValue = (interaction, id) => String(values(interaction).find(item => item.custom_id === id)?.value || "").trim();
 
+function findModalComponent(items, customId) {
+  for (const item of items || []) {
+    if (item.custom_id === customId) return item;
+    const nested = findModalComponent(item.components, customId);
+    if (nested) return nested;
+    const child = findModalComponent(item.component ? [item.component] : [], customId);
+    if (child) return child;
+  }
+  return null;
+}
+
 function modal(customId, title, fields) {
   return Response.json({
     type:9,
@@ -186,32 +197,41 @@ async function consumeCouponAndConfirm(env, ticket) {
   return Number(result.meta?.changes || 0)===1 ? {ok:true} : {ok:false,error:"Tiket sudah diproses atau tidak lagi menunggu konfirmasi."};
 }
 
-async function sendProofToOwner(env, ticket, proofUrl) {
+async function sendProofToOwner(env, ticket, attachment, bytes) {
   const channel=await setting(env,"buyer_list_channel_id");
   if (!/^[0-9]{15,22}$/.test(channel)) throw new Error("Buyer List Channel ID belum dikonfigurasi.");
-  const message=await discordApi("/channels/"+channel+"/messages",env.DISCORD_BOT_TOKEN,{
+  const filename=String(attachment.filename || "payment-proof.png").replace(/[^A-Za-z0-9._-]/g,"_").slice(0,100);
+  const contentType=String(attachment.content_type || "image/png");
+  const payload={
+    embeds:[{
+      title:"Bukti Pembayaran #"+ticket.id,
+      color:0x5865F2,
+      fields:[
+        {name:"Pembeli",value:"<@"+ticket.buyer_id+">",inline:true},
+        {name:"Jenis",value:ticket.ticket_type==="robux" ? "Robux" : "Limited Item",inline:true},
+        {name:"Detail",value:ticket.ticket_type==="robux" ? Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux" : ticket.item_name+" × "+ticket.quantity},
+        {name:"Username Roblox",value:ticket.roblox_username,inline:true},
+        {name:"Total",value:rupiah(ticket.total_idr),inline:true}
+      ],
+      image:{url:"attachment://"+filename}
+    }],
+    components:[{type:1,components:[
+      {type:2,style:3,label:"Pembayaran Berhasil",custom_id:"storefront_paid:"+ticket.id},
+      {type:2,style:4,label:"Pembayaran Gagal",custom_id:"storefront_failed:"+ticket.id}
+    ]}],
+    allowed_mentions:{parse:[]}
+  };
+  const form=new FormData();
+  form.append("payload_json",JSON.stringify(payload));
+  form.append("files[0]",new Blob([bytes],{type:contentType}),filename);
+  const response=await fetch("https://discord.com/api/v10/channels/"+channel+"/messages",{
     method:"POST",
-    body:JSON.stringify({
-      embeds:[{
-        title:"Bukti Pembayaran #"+ticket.id,
-        color:0x5865F2,
-        fields:[
-          {name:"Pembeli",value:"<@"+ticket.buyer_id+">",inline:true},
-          {name:"Jenis",value:ticket.ticket_type==="robux" ? "Robux" : "Limited Item",inline:true},
-          {name:"Detail",value:ticket.ticket_type==="robux" ? Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux" : ticket.item_name+" × "+ticket.quantity},
-          {name:"Username Roblox",value:ticket.roblox_username,inline:true},
-          {name:"Total",value:rupiah(ticket.total_idr),inline:true}
-        ],
-        image:{url:proofUrl}
-      }],
-      components:[{type:1,components:[
-        {type:2,style:3,label:"Pembayaran Berhasil",custom_id:"storefront_paid:"+ticket.id},
-        {type:2,style:4,label:"Pembayaran Gagal",custom_id:"storefront_failed:"+ticket.id}
-      ]}],
-      allowed_mentions:{parse:[]}
-    })
+    headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},
+    body:form
   });
-  return message;
+  const raw=await response.text();
+  if (!response.ok) throw new Error("Discord proof upload failed: HTTP "+response.status+" "+raw.slice(0,300));
+  return raw ? JSON.parse(raw) : null;
 }
 
 async function notifyBuyerForReview(env, ticket) {
@@ -420,31 +440,57 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     const id=customId.slice("storefront_proof:".length);
     const ticket=await env.DB.prepare("SELECT id FROM storefront_tickets WHERE id=? AND buyer_id=? AND ticket_channel_id=? AND status='pending_payment'").bind(id,userId,interaction.channel_id).first();
     if (!ticket) return reply("Tiket tidak ditemukan atau sudah diproses.");
-    return modal("storefront_proof_modal:"+id,"Kirim Bukti Pembayaran",[
-      {id:"proof_url",label:"Link gambar bukti pembayaran",min:10,max:500,placeholder:"https://..."}
-    ]);
+    return Response.json({
+      type:9,
+      data:{
+        custom_id:"storefront_proof_modal:"+id,
+        title:"Kirim Bukti Pembayaran",
+        components:[{
+          type:18,
+          label:"Screenshot bukti pembayaran",
+          description:"Unggah satu gambar bukti pembayaran. Format gambar didukung.",
+          component:{type:19,custom_id:"proof_file",min_values:1,max_values:1,required:true,file_types:["image"]}
+        }]
+      }
+    });
   }
 
   if (type===5 && customId.startsWith("storefront_proof_modal:")) {
     const id=customId.slice("storefront_proof_modal:".length);
-    const proofUrl=getValue(interaction,"proof_url");
-    if (!/^https:\/\//i.test(proofUrl)) return reply("Link bukti pembayaran harus menggunakan HTTPS.");
+    const upload=findModalComponent(interaction.data?.components,"proof_file");
+    const attachmentId=upload?.values?.[0];
+    const attachment=attachmentId ? interaction.data?.resolved?.attachments?.[attachmentId] : null;
+    if (!attachment || !String(attachment.content_type || "").startsWith("image/")) return reply("Bukti harus berupa file gambar.");
+    const maxSize=Math.min(8*1024*1024,Number(interaction.attachment_size_limit || 8*1024*1024));
+    if (!Number.isFinite(Number(attachment.size)) || Number(attachment.size)<1 || Number(attachment.size)>maxSize) return reply("Ukuran gambar terlalu besar. Batas upload sistem 8 MB atau mengikuti batas Discord yang lebih rendah.");
     const ticket=await env.DB.prepare("SELECT * FROM storefront_tickets WHERE id=? AND buyer_id=? AND ticket_channel_id=? AND status='pending_payment'").bind(id,userId,interaction.channel_id).first();
     if (!ticket) return reply("Tiket tidak valid atau sudah diproses.");
     const buyerChannel=await setting(env,"buyer_list_channel_id");
     if (!/^[0-9]{15,22}$/.test(buyerChannel)) return reply("Buyer List Channel belum dikonfigurasi. Hubungi Admin.");
+    let bytes;
+    try {
+      const download=await fetch(attachment.url);
+      if (!download.ok) throw new Error("Gagal mengambil file upload dari Discord.");
+      bytes=await download.arrayBuffer();
+      if (bytes.byteLength<1 || bytes.byteLength>maxSize) throw new Error("Ukuran file upload tidak valid.");
+    } catch (error) {
+      console.error("Storefront proof download failed",error);
+      return reply("File bukti tidak dapat dibaca. Coba unggah ulang gambar.");
+    }
     const changed=await env.DB.prepare(
       "UPDATE storefront_tickets SET proof_url=?,status='proof_submitted',updated_at=CURRENT_TIMESTAMP WHERE id=? AND buyer_id=? AND status='pending_payment'"
-    ).bind(proofUrl,id,userId).run();
+    ).bind(String(attachment.url || ""),id,userId).run();
     if (Number(changed.meta?.changes || 0)!==1) return reply("Bukti gagal disimpan. Tiket mungkin sudah diproses.");
     try {
-      await sendProofToOwner(env,ticket,proofUrl);
+      const posted=await sendProofToOwner(env,ticket,attachment,bytes);
+      const permanentUrl=posted?.attachments?.[0]?.url || attachment.url;
+      await env.DB.prepare("UPDATE storefront_tickets SET proof_url=?,updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'").bind(String(permanentUrl),id).run();
     } catch (error) {
       await env.DB.prepare("UPDATE storefront_tickets SET proof_url='',status='pending_payment',updated_at=CURRENT_TIMESTAMP WHERE id=? AND status='proof_submitted'").bind(id).run().catch(()=>{});
       console.error("Storefront proof forwarding failed",error);
       return reply("Bukti belum berhasil diteruskan ke Owner. Coba kirim ulang beberapa saat lagi.");
     }
-    return reply("Bukti pembayaran berhasil diteruskan ke Buyer List untuk diperiksa Owner.");
+    return reply("Bukti pembayaran berhasil diunggah ke Buyer List dan menunggu pemeriksaan Owner.");
   }
 
   if (type===3 && (customId.startsWith("storefront_paid:") || customId.startsWith("storefront_failed:"))) {
