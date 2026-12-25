@@ -373,7 +373,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     }).catch(error=>console.error("Could not disable claim button",error));
 
     if (ticket.ticket_type==="limited_item") {
-      await sendDiscord(env,"/channels/"+interaction.channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
+      await sendDiscord(env,"/channels/"+ticket.ticket_channel_id+"/messages",env.DISCORD_BOT_TOKEN,{
         method:"POST",
         body:JSON.stringify({
           content:"<@"+userId+"> telah Claim tiket ini. Admin yang mengambil tiket dapat menentukan harga satuan item.",
@@ -385,7 +385,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     }
 
     const pricedTicket={...ticket,subtotal_idr:subtotal};
-    await sendPriceQuote(env,interaction.channel_id,pricedTicket,total,check.percent,discount);
+    await sendPriceQuote(env,ticket.ticket_channel_id,pricedTicket,total,check.percent,discount);
     return reply("Tiket berhasil di-Claim. Rincian harga Robux dikirim ke tiket.");
   }
 
