@@ -64,7 +64,8 @@ export async function createButtonRenderer(env) {
     if(emoji)out.emoji=emoji;else if(icon)delete out.emoji;
     return out;
   };
-  return {config,button:render,components:async rows=>Promise.all((rows||[]).map(async row=>({...row,components:await Promise.all((row.components||[]).map(render))})))};
+  const components=async nodes=>Promise.all((nodes||[]).map(async node=>{if(node?.type===2)return render(node);if(Array.isArray(node?.components))return {...node,components:await components(node.components)};if(node?.component)return {...node,component:await components([node.component]).then(items=>items[0])};return node;}));
+  return {config,button:render,components};
 }
 export async function applyButtonConfig(env,payload) {
   if(!payload||!Array.isArray(payload.components))return payload;
