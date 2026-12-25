@@ -86,6 +86,38 @@ async function adminThreadMembers(env) {
   return [...ids].filter(id=>/^[0-9]{15,22}$/.test(id));
 }
 
+async function createAdminTicketPanel(env,ticket,interaction) {
+  const parent=await setting(env,"admin_claim_channel_id");
+  if(!/^[0-9]{15,22}$/.test(parent)) throw new Error("Admin Claim Channel ID belum dikonfigurasi.");
+  const admins=await adminThreadMembers(env);
+  if(!admins.length) throw new Error("Tidak ada Admin atau Owner untuk ditambahkan ke panel tiket.");
+  const thread=await sendDiscord(env,"/channels/"+parent+"/threads",env.DISCORD_BOT_TOKEN,{
+    method:"POST",body:JSON.stringify({name:("admin-"+ticket.id).slice(0,100),type:12,invitable:false,auto_archive_duration:1440})
+  });
+  try {
+    for(const adminId of admins) await sendDiscord(env,"/channels/"+thread.id+"/thread-members/"+adminId,env.DISCORD_BOT_TOKEN,{method:"PUT",body:"{}"});
+    const detail=ticket.ticket_type==="robux"?Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux":String(ticket.item_name||"Limited Item")+" × "+Number(ticket.quantity||1);
+    const message=await sendDiscord(env,"/channels/"+thread.id+"/messages",env.DISCORD_BOT_TOKEN,{
+      method:"POST",body:JSON.stringify({
+        content:"**Panel Admin · Tiket #"+ticket.id+"**\nPembeli: <@"+ticket.buyer_id+">\nPesanan: "+detail+"\nAdmin Claim: <@"+String(ticket.claimed_by||"")+">\n\nPanel ini berada di private thread khusus Admin.",
+        components:[{type:1,components:[
+          {type:2,style:5,label:"Buka Thread Tiket",url:"https://discord.com/channels/"+interaction.guild_id+"/"+ticket.ticket_channel_id},
+          {type:2,style:1,label:"Tetapkan Harga "+(ticket.ticket_type==="robux"?"Robux":"Limited Item"),custom_id:"storefront_set_price:"+ticket.id},
+          {type:2,style:4,label:"Close Tiket",custom_id:"storefront_close:"+ticket.id}
+        ]}],allowed_mentions:{parse:[]}
+      })
+    });
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind("admin_ticket_panel_thread:"+ticket.id,thread.id),
+      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind("admin_ticket_panel_message:"+ticket.id,message.id)
+    ]);
+    return {thread,message};
+  } catch(error) {
+    await sendDiscord(env,"/channels/"+thread.id,env.DISCORD_BOT_TOKEN,{method:"DELETE"}).catch(()=>{});
+    throw error;
+  }
+}
+
 async function refreshClaimPanel(env) {
   const channelId=await setting(env,"admin_claim_channel_id");
   if(!/^[0-9]{15,22}$/.test(channelId)) return;
@@ -216,6 +248,50 @@ async function sendBuyerPriceConfirmation(env,ticket,total,discountPercent,disco
       allowed_mentions:{parse:[]}
     })
   });
+}
+
+async function updatePaymentMethodPanel(env,interaction,method,ticketId) {
+  const image=String(method.image||"");
+  const name=String(method.name||method.label||"Metode pembayaran").slice(0,100);
+  const embed={title:name,description:String(method.instructions||"Ikuti instruksi pembayaran dari Admin.").slice(0,4000),color:0x5865F2,footer:{text:"Ticket #"+ticketId}};
+  const payload={content:"**Detail Pembayaran · "+name+"**",embeds:[embed],components:[{type:1,components:[
+    {type:2,style:2,label:"Kembali ke Metode Pembayaran",custom_id:"storefront_payment_back:"+ticketId},
+    {type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"storefront_proof:"+ticketId}
+  ]}],allowed_mentions:{parse:[]}};
+  const path="/channels/"+interaction.channel_id+"/messages/"+interaction.message.id;
+  const dataUri=image.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+  if(dataUri) {
+    const mime=dataUri[1],ext=mime==="image/jpeg"?"jpg":mime.split("/")[1];
+    const filename="payment-"+String(method.id||"method").replace(/[^a-zA-Z0-9_-]/g,"").slice(0,40)+"."+ext;
+    embed.image={url:"attachment://"+filename};
+    const binary=atob(dataUri[2]),bytes=new Uint8Array(binary.length);
+    for(let i=0;i<binary.length;i++) bytes[i]=binary.charCodeAt(i);
+    const form=new FormData();
+    form.append("payload_json",JSON.stringify({...payload,attachments:[{id:0,filename}]}));
+    form.append("files[0]",new Blob([bytes],{type:mime}),filename);
+    const response=await fetch("https://discord.com/api/v10"+path,{method:"PATCH",headers:{Authorization:"Bot "+env.DISCORD_BOT_TOKEN},body:form});
+    if(!response.ok) throw new Error("Discord payment panel image update failed: HTTP "+response.status+" "+(await response.text()).slice(0,300));
+    return response.json();
+  }
+  if(/^https:\/\//i.test(image)) embed.image={url:image};
+  return sendDiscord(env,path,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)});
+}
+
+async function restorePaymentMethodsPanel(env,interaction,ticket) {
+  const raw=await setting(env,"payment_methods_json","[]");
+  let methods=[];
+  try { methods=JSON.parse(raw); if(!Array.isArray(methods)) methods=[]; } catch {}
+  const intro=await setting(env,"payment_methods_intro","Silakan pilih metode pembayaran di bawah ini.");
+  const after=await setting(env,"payment_after_text","Setelah membayar, kirim bukti pembayaran melalui tombol di bawah.");
+  const rows=[];
+  for(let index=0;index<methods.length;index+=5) rows.push({type:1,components:methods.slice(index,index+5).map(method=>({
+    type:2,style:1,label:(String(method.icon||"").trim()+" "+String(method.label||method.name||"Metode")).trim().slice(0,100),
+    custom_id:"storefront_payment:"+String(method.id||"")+":"+ticket.id
+  }))});
+  rows.push({type:1,components:[{type:2,style:3,label:"Kirim Bukti Pembayaran",custom_id:"storefront_proof:"+ticket.id}]});
+  const ui=await getUiConfig(env);
+  const payload={content:"**"+renderText(ui.texts.payment_panel_title,{order_id:ticket.id})+"**\nTicket ID: #"+ticket.id+"\nHarga disetujui. Total pembayaran: **"+rupiah(ticket.total_idr)+"**\n\n"+intro+"\n"+after,embeds:[],components:rows,allowed_mentions:{parse:[]}};
+  return sendDiscord(env,"/channels/"+interaction.channel_id+"/messages/"+interaction.message.id,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)});
 }
 
 async function showPaymentInstructions(env, interaction, ticket) {
@@ -494,15 +570,10 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
           })
         });
 
-        const productLabel=ticket.ticket_type==="robux"?"Robux":"Limited Item";
+        const adminPanel=await createAdminTicketPanel(env,{...ticket,claimed_by:userId},interaction);
         await followup(env,interaction,{
-          content:"Tiket #"+id+" berhasil di-Claim. Panel pengaturan harga ini hanya terlihat oleh kamu sebagai Admin yang melakukan Claim.",
-          flags:64,
-          components:[{type:1,components:[
-            {type:2,style:1,label:"Tetapkan Harga "+productLabel,custom_id:"storefront_set_price:"+id},
-            {type:2,style:5,label:"Buka Thread Tiket",url:"https://discord.com/channels/"+interaction.guild_id+"/"+ticket.ticket_channel_id}
-          ]}],
-          allowed_mentions:{parse:[]}
+          content:"Tiket #"+id+" berhasil di-Claim. Panel Admin tersedia di private thread pada Admin Claim Channel: <#"+adminPanel.thread.id+">.",
+          flags:64,allowed_mentions:{parse:[]}
         });
       } catch(error) {
         console.error("Storefront claim processing failed",error);
@@ -597,7 +668,18 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     try { methods=JSON.parse(raw); if (!Array.isArray(methods)) methods=[]; } catch {}
     const method=methods.find(item=>String(item.id)===methodId);
     if (!method) return reply("Metode pembayaran tidak tersedia.");
-    return Response.json({type:4,data:{content:(method.name || "Metode pembayaran")+"\n"+(method.instructions || "Ikuti instruksi pembayaran dari Admin.")+(method.image ? "\n"+String(method.image).slice(0,1800) : ""),allowed_mentions:{parse:[]}}});
+    if(!interaction.message?.id) return reply("Panel pembayaran tidak ditemukan. Muat ulang pesan pembayaran.");
+    ctx.waitUntil(updatePaymentMethodPanel(env,interaction,method,id).catch(error=>console.error("Payment method panel update failed",error)));
+    return Response.json({type:6});
+  }
+
+  if (type===3 && customId.startsWith("storefront_payment_back:")) {
+    const id=customId.slice("storefront_payment_back:".length);
+    const ticket=await env.DB.prepare("SELECT id,total_idr FROM storefront_tickets WHERE id=? AND buyer_id=? AND status='pending_payment'").bind(id,userId).first();
+    if(!ticket) return reply("Panel pembayaran hanya dapat digunakan oleh pemilik tiket.");
+    if(!interaction.message?.id) return reply("Panel pembayaran tidak ditemukan. Muat ulang pesan pembayaran.");
+    ctx.waitUntil(restorePaymentMethodsPanel(env,interaction,ticket).catch(error=>console.error("Payment methods panel restore failed",error)));
+    return Response.json({type:6});
   }
 
   if (type===3 && customId.startsWith("storefront_proof:")) {
@@ -734,7 +816,13 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     ctx.waitUntil((async()=>{
       try {
         await sendDiscord(env,"/channels/"+channelId,env.DISCORD_BOT_TOKEN,{method:"DELETE"});
-        await followup(env,interaction,{content:"Tiket #"+id+" berhasil ditutup dan thread telah dihapus."});
+        const adminPanelThread=await setting(env,"admin_ticket_panel_thread:"+id,"");
+        if(adminPanelThread) await sendDiscord(env,"/channels/"+adminPanelThread,env.DISCORD_BOT_TOKEN,{method:"DELETE"}).catch(error=>console.error("Admin panel thread cleanup failed",error));
+        await env.DB.batch([
+          env.DB.prepare("DELETE FROM settings WHERE key=?").bind("admin_ticket_panel_thread:"+id),
+          env.DB.prepare("DELETE FROM settings WHERE key=?").bind("admin_ticket_panel_message:"+id)
+        ]);
+        await followup(env,interaction,{content:"Tiket #"+id+" berhasil ditutup. Thread pembeli dan private thread panel Admin telah dihapus."});
       } catch(error) {
         console.error("Storefront thread deletion failed",error);
         await followup(env,interaction,{content:"Status tiket sudah ditutup, tetapi thread gagal dihapus. Periksa izin Manage Threads bot. Detail: "+String(error.message||"Discord API error").slice(0,180)});
