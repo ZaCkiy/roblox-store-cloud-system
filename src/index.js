@@ -1,10 +1,21 @@
 import { verifyDiscordRequest, signSession, verifySessionCookie } from "./security.js";
-import { registerCommands, upsertDashboard, upsertStorefrontMenu, discordApi } from "./discord.js";
+import { registerCommands, upsertDashboard, discordApi } from "./discord.js";
 import { buildDashboardEmbed, dashboardData, rupiah, syncMemberCount } from "./store.js";
 import { verifyUserPassword } from "./users.js";
 import { handlePurchaseInteraction, purchaseModalResponse } from "./purchases.js";
 import { handleStorefrontInteraction, syncStorefrontMenu, syncClaimPanel } from "./storefront.js";
 import { BUTTON_DEFINITIONS, TEXT_DEFINITIONS, getUiConfig } from "./ui-config.js";
+import {
+  PRICING_MODE_LABELS,
+  listCategories,
+  getCategoryBySlug,
+  saveCategory,
+  saveCategoryFields,
+  reorderCategories,
+  listPaymentMethods,
+  savePaymentMethodsGlobal,
+  getTicketDetailV2
+} from "./services-v2.js";
 
 const json = (data, status=200, headers={}) => new Response(JSON.stringify(data), {
   status, headers: { "content-type": "application/json; charset=utf-8", ...headers }
@@ -50,7 +61,7 @@ async function adminApi(request, env, url) {
   }
   const session = await adminAuth(request, env);
   if (!session) return json({ error:"Sesi admin tidak valid." }, 401);
-  const ownerOnly = ["/api/bot-chat/search","/api/bot-chat/send","/api/storefront/menu/publish","/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes","/api/storefront/menu/sync","/api/storefront/claim-panel/sync","/api/ui-config"];
+  const ownerOnly = ["/api/bot-chat/search","/api/bot-chat/send","/api/storefront/menu/publish","/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes","/api/storefront/menu/sync","/api/storefront/claim-panel/sync","/api/ui-config","/api/services","/api/payment-methods"];
   if (ownerOnly.some(path => url.pathname === path || url.pathname.startsWith(path + "/")) && !["owner","admin"].includes(session.role)) {
     return json({error:"Akses ditolak. Hanya owner/admin yang dapat mengubah konfigurasi ini."},403);
   }
@@ -123,11 +134,11 @@ async function adminApi(request, env, url) {
   }
   if (url.pathname === "/api/storefront/menu/publish" && request.method === "POST") {
     try {
-      const message = await upsertStorefrontMenu(env);
+      const message = await syncStorefrontMenu(env);
       return json({ok:true,message_id:message.id,channel_id:message.channel_id});
     } catch (error) {
       console.error("Storefront menu publish failed",error);
-      return json({error:"Gagal menerbitkan Main Menu Discord. Periksa Ticket Channel ID dan izin bot."},502);
+      return json({error:"Gagal menerbitkan Main Menu Discord V2. Periksa Ticket Channel ID dan izin bot."},502);
     }
   }
   if (url.pathname === "/api/members/sync" && request.method === "POST") {
@@ -159,9 +170,70 @@ async function adminApi(request, env, url) {
       ticketChannel: Boolean(d.settings.ticket_channel_id),
       buyerListChannel: Boolean(d.settings.buyer_list_channel_id)
     };
-    const paymentMethodsRow=await env.DB.prepare("SELECT value FROM settings WHERE key='payment_methods_json'").first();let paymentMethods=[];try{paymentMethods=JSON.parse(paymentMethodsRow?.value||"[]");if(!Array.isArray(paymentMethods))paymentMethods=[];}catch{}
+    const paymentMethods = await listPaymentMethods(env);
+    const services = await listCategories(env);
     const uiConfig=await getUiConfig(env);
-    return json({ uiConfig, paymentMethods, data:d, products:products.results, discountCodes:discountCodes.results, commands, admins:admins.results, permissions:permissions.results, templates:templates.results, transactions:transactions.results, transactionPlayers:transactionPlayers.results, fields:fields.results, integrations });
+    const storefrontTickets = await env.DB.prepare("SELECT id,buyer_id,buyer_name,ticket_type,service_slug,service_name_snapshot,pricing_mode,roblox_username,item_name,quantity,robux_amount,unit_price_idr,proposed_price_idr,total_idr,status,claimed_by,created_at,updated_at FROM storefront_tickets ORDER BY created_at DESC LIMIT 100").all().catch(()=>({results:[]}));
+    return json({ uiConfig, paymentMethods, services, pricingModes: PRICING_MODE_LABELS, storefrontTickets: storefrontTickets.results || [], data:d, products:products.results, discountCodes:discountCodes.results, commands, admins:admins.results, permissions:permissions.results, templates:templates.results, transactions:transactions.results, transactionPlayers:transactionPlayers.results, fields:fields.results, integrations });
+  }
+  if (url.pathname === "/api/services" && request.method === "GET") {
+    const services = await listCategories(env);
+    return json({ ok: true, services, pricingModes: PRICING_MODE_LABELS });
+  }
+  if (url.pathname === "/api/services" && request.method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    try {
+      const saved = await saveCategory(env, b, { isNew: Boolean(b.is_new) });
+      return json({ ok: true, service: saved, services: await listCategories(env) });
+    } catch (error) {
+      return json({ error: error.message || "Gagal menyimpan kategori layanan." }, 400);
+    }
+  }
+  if (url.pathname === "/api/services/reorder" && request.method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    try {
+      const services = await reorderCategories(env, b.slugs);
+      return json({ ok: true, services });
+    } catch (error) {
+      return json({ error: error.message || "Gagal mengubah urutan kategori." }, 400);
+    }
+  }
+  const svcFieldsMatch = url.pathname.match(/^\/api\/services\/([a-z0-9_]+)\/fields$/);
+  if (svcFieldsMatch && request.method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    try {
+      const saved = await saveCategoryFields(env, svcFieldsMatch[1], b.fields);
+      return json({ ok: true, service: saved });
+    } catch (error) {
+      return json({ error: error.message || "Gagal menyimpan field formulir." }, 400);
+    }
+  }
+  const svcToggleMatch = url.pathname.match(/^\/api\/services\/([a-z0-9_]+)\/toggle$/);
+  if (svcToggleMatch && request.method === "POST") {
+    const b = await request.json().catch(() => ({}));
+    const existing = await getCategoryBySlug(env, svcToggleMatch[1]);
+    if (!existing) return json({ error: "Kategori tidak ditemukan." }, 404);
+    try {
+      const enabled = b.enabled === false || b.enabled === 0 || b.enabled === "0" ? 0 : 1;
+      const saved = await saveCategory(env, { ...existing, enabled });
+      return json({ ok: true, service: saved });
+    } catch (error) {
+      return json({ error: error.message || "Gagal mengubah status kategori." }, 400);
+    }
+  }
+  const svcDeleteMatch = url.pathname.match(/^\/api\/services\/([a-z0-9_]+)$/);
+  if (svcDeleteMatch && request.method === "DELETE") {
+    const existing = await getCategoryBySlug(env, svcDeleteMatch[1]);
+    if (!existing) return json({ error: "Kategori tidak ditemukan." }, 404);
+    if (existing.is_legacy) return json({ error: "Kategori legacy tidak boleh dihapus. Nonaktifkan saja jika diperlukan." }, 400);
+    await env.DB.prepare("DELETE FROM service_categories WHERE slug=?").bind(svcDeleteMatch[1]).run();
+    return json({ ok: true, services: await listCategories(env) });
+  }
+  const ticketDetailMatch = url.pathname.match(/^\/api\/tickets\/([A-Za-z0-9_-]+)\/detail$/);
+  if (ticketDetailMatch && request.method === "GET") {
+    const detail = await getTicketDetailV2(env, ticketDetailMatch[1]);
+    if (!detail) return json({ error: "Tiket tidak ditemukan." }, 404);
+    return json({ ok: true, ...detail });
   }
   if (url.pathname === "/api/settings" && request.method === "POST") {
     const b = await request.json();
@@ -177,7 +249,7 @@ async function adminApi(request, env, url) {
     if (b.storefront_menu_description !== undefined && String(b.storefront_menu_description).length>1000) return json({error:"Deskripsi Main Menu maksimal 1000 karakter."},400);
     if (b.storefront_menu_banner !== undefined && String(b.storefront_menu_banner).trim() !== "" && (!/^https:\/\//i.test(String(b.storefront_menu_banner).trim()) || String(b.storefront_menu_banner).length>500)) return json({error:"Banner Main Menu harus berupa URL HTTPS maksimal 500 karakter."},400);
     for (const key of ["payment_methods_intro","payment_after_text"]) if (b[key] !== undefined && String(b[key]).length>1500) return json({error:"Teks pembayaran maksimal 1500 karakter."},400);
-    const allowed = ["store_name","dashboard_channel_id","ticket_channel_id","admin_claim_channel_id","buyer_list_channel_id","review_channel_id","payment_instructions","payment_methods_intro","payment_after_text","dashboard_title","dashboard_color","operational_status","top_buyer_limit","owner_discord_id","storefront_menu_title","storefront_menu_description","storefront_menu_banner","main_menu_enabled"];
+    const allowed = ["store_name","dashboard_channel_id","ticket_channel_id","admin_claim_channel_id","buyer_list_channel_id","review_channel_id","payment_instructions","payment_methods_intro","payment_after_text","dashboard_title","dashboard_color","operational_status","top_buyer_limit","owner_discord_id","storefront_menu_title","storefront_menu_description","storefront_menu_banner","main_menu_enabled","ticket_close_require_confirm","ticket_rating_via_dm","ticket_admin_only_claimer_and_owner"];
     const stmt = allowed.filter(k=>b[k] !== undefined).map(k=>env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(k,String(b[k]).trim()));
     if (stmt.length) await env.DB.batch(stmt);
     return json({ ok:true });
@@ -293,17 +365,13 @@ async function adminApi(request, env, url) {
     return json({ok:true,uiConfig:await getUiConfig(env)});
   }
   if (url.pathname === "/api/payment-methods" && request.method === "POST") {
-    const b=await request.json();
-    if(!Array.isArray(b.methods)||b.methods.length>20)return json({error:"Metode pembayaran maksimal 20 item."},400);
-    const seen=new Set(),methods=[];
-    for(const item of b.methods){
-      const id=String(item?.id||"").trim(),name=String(item?.name||"").trim(),label=String(item?.label||"").trim(),icon=String(item?.icon||"").trim(),instructions=String(item?.instructions||""),image=String(item?.image||"");
-      if(!/^[A-Za-z0-9_-]{1,48}$/.test(id)||seen.has(id)||!name||name.length>60||label.length>80||icon.length>100||instructions.length>1500)return json({error:"Data metode pembayaran tidak valid."},400);
-      if(image&&(image.length>700000||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+=*$/.test(image)))return json({error:"Gambar harus PNG, JPG, atau WebP maksimal 500 KB."},400);
-      seen.add(id);methods.push({id,name,label,icon,instructions,image});
+    const b=await request.json().catch(()=>({}));
+    try {
+      const methods = await savePaymentMethodsGlobal(env, b.methods);
+      return json({ok:true,count:methods.length,paymentMethods:methods});
+    } catch (error) {
+      return json({error:error.message||"Data metode pembayaran tidak valid."},400);
     }
-    await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('payment_methods_json',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(JSON.stringify(methods)).run();
-    return json({ok:true,count:methods.length});
   }
   if (url.pathname === "/api/templates" && request.method === "POST") {
     const b=await request.json();

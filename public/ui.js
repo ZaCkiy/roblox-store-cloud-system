@@ -45,4 +45,35 @@ if(!list.children.length)list.innerHTML='<div class="skel"></div>'.repeat(4);
 document.querySelector(".tabs").addEventListener("click",e=>{const t=e.target.closest(".tab");if(t){history.replaceState(null,"","#"+t.dataset.tab);t.scrollIntoView({inline:"nearest",block:"nearest"})}});
 const restore=()=>{const n=location.hash.slice(1);if(!$("app").classList.contains("hidden")&&$("panel-"+n))tab(n)};
 watch($("app"),restore,{attributeFilter:["class"]});restore();
+
+ 
+// Associate visible form labels with their adjacent controls, including
+// controls rendered later by the Control Panel's dynamic editors.
+let generatedControlId = 0;
+const associateFormLabels = root => {
+ const labels = [];
+ if (root?.nodeType === 1 && root.matches?.("label.label")) labels.push(root);
+ root?.querySelectorAll?.("label.label").forEach(label => labels.push(label));
+ for (const label of labels) {
+  if (label.htmlFor || label.querySelector("input,select,textarea")) continue;
+  const control = label.nextElementSibling;
+  if (!control || !/^(INPUT|SELECT|TEXTAREA)$/.test(control.tagName)) continue;
+  if (!control.id) {
+   let id;
+   do { id = "cp-field-" + (++generatedControlId); }
+   while (document.getElementById(id));
+   control.id = id;
+  }
+  label.htmlFor = control.id;
+ }
+};
+associateFormLabels(document);
+new MutationObserver(records => {
+ for (const record of records) {
+  for (const node of record.addedNodes) {
+   if (node.nodeType === 1) associateFormLabels(node);
+  }
+ }
+}).observe(document.body, { childList: true, subtree: true });
+
 })();
