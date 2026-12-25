@@ -28,6 +28,7 @@ jobs:
           for file in src/*.js scripts/*.js; do
             node --check "$file"
           done
+          node --check public/ui.js
           node scripts/check-html.js
       - name: Apply migrations to isolated staging D1
         run: npx wrangler d1 migrations apply DB --remote --env staging
