@@ -1228,9 +1228,13 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
       await env.DB.prepare("UPDATE storefront_reviews SET published_message_id=? WHERE ticket_id=?").bind(message.id,id).run();
     }
     if(await setting(env,"ticket_rating_prompt:"+id,"")==="thread") {
-      await sendDiscord(env,"/channels/"+ticket.ticket_channel_id,env.DISCORD_BOT_TOKEN,{method:"DELETE"})
-        .catch(error=>{if(error.status!==404) console.error("Rated buyer thread cleanup failed",error)});
-      await env.DB.prepare("UPDATE settings SET value='rated',updated_at=CURRENT_TIMESTAMP WHERE key=?").bind("ticket_rating_prompt:"+id).run();
+      try {
+        await sendDiscord(env,"/channels/"+ticket.ticket_channel_id,env.DISCORD_BOT_TOKEN,{method:"DELETE"});
+        await env.DB.prepare("UPDATE settings SET value='rated',updated_at=CURRENT_TIMESTAMP WHERE key=?").bind("ticket_rating_prompt:"+id).run();
+      } catch(error) {
+        if(error.status===404) await env.DB.prepare("UPDATE settings SET value='rated',updated_at=CURRENT_TIMESTAMP WHERE key=?").bind("ticket_rating_prompt:"+id).run();
+        else console.error("Rated buyer thread cleanup failed; retry remains possible",error);
+      }
     }
     return reply("Terima kasih! Rating kamu tersimpan.");
   }
@@ -1264,7 +1268,10 @@ async function executeCloseTicket(env, interaction, ctx, id, userId) {
       }
       const ratingDelivery=await setting(env,ratingKey,"");
       const buyerThreadDeleted=ticket.status!=="completed" || ratingDelivery==="dm" || ratingDelivery==="rated";
-      if(buyerThreadDeleted) await sendDiscord(env,"/channels/"+channelId,env.DISCORD_BOT_TOKEN,{method:"DELETE"});
+      if(buyerThreadDeleted) {
+        try { await sendDiscord(env,"/channels/"+channelId,env.DISCORD_BOT_TOKEN,{method:"DELETE"}); }
+        catch(error) { if(error.status!==404) throw error; }
+      }
       const adminPanelThread=await setting(env,"admin_ticket_panel_thread:"+id,"");
       let adminPanelDeleted=!adminPanelThread;
       if(adminPanelThread) {
