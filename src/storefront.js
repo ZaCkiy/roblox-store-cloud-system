@@ -542,17 +542,28 @@ async function sendProofToOwner(env, ticket, attachment, bytes) {
   if (!/^[0-9]{15,22}$/.test(channel)) throw new Error("Buyer List Channel ID belum dikonfigurasi.");
   const filename=String(attachment.filename || "payment-proof.png").replace(/[^A-Za-z0-9._-]/g,"_").slice(0,100);
   const contentType=String(attachment.content_type || "image/png");
+  const savedFields=await env.DB.prepare(
+    "SELECT label_snapshot,value_text FROM ticket_field_values WHERE ticket_id=? ORDER BY id ASC"
+  ).bind(ticket.id).all().catch(()=>({results:[]}));
+  const detail=(savedFields.results||[])
+    .map(field=>"**"+String(field.label_snapshot||"Detail").slice(0,80)+"**: "+String(field.value_text||"").slice(0,180))
+    .join("\n").slice(0,1024)
+    || (ticket.ticket_type==="robux"
+      ? Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux"
+      : String(ticket.item_name||"Limited Item")+" × "+Number(ticket.quantity||1));
+  const serviceLabel=String(ticket.service_name_snapshot||(ticket.ticket_type==="robux"?"Robux Visend":"Limited Item")).slice(0,100);
+  const fields=[
+    {name:"Pembeli",value:"<@"+ticket.buyer_id+">",inline:true},
+    {name:"Layanan",value:serviceLabel,inline:true},
+    {name:"Rincian pesanan",value:detail||"Tidak ada rincian tambahan."},
+    {name:"Total",value:rupiah(ticket.total_idr),inline:true}
+  ];
+  if(ticket.roblox_username) fields.push({name:"Username Roblox",value:String(ticket.roblox_username).slice(0,100),inline:true});
   const payload={
     embeds:[{
       title:"Bukti Pembayaran #"+ticket.id,
       color:0x5865F2,
-      fields:[
-        {name:"Pembeli",value:"<@"+ticket.buyer_id+">",inline:true},
-        {name:"Jenis",value:ticket.ticket_type==="robux" ? "Robux" : "Limited Item",inline:true},
-        {name:"Detail",value:ticket.ticket_type==="robux" ? Number(ticket.robux_amount).toLocaleString("id-ID")+" Robux" : ticket.item_name+" × "+ticket.quantity},
-        {name:"Username Roblox",value:ticket.roblox_username,inline:true},
-        {name:"Total",value:rupiah(ticket.total_idr),inline:true}
-      ],
+      fields,
       image:{url:"attachment://"+filename}
     }],
     components:[{type:1,components:[
