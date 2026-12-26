@@ -14,8 +14,10 @@ test("groups every collectible copy by assetId and counts distinct copies", () =
   ] });
   assert.equal(result.length, 2);
   assert.equal(result.find(x => x.item_id === "123").stock, 2);
-  assert.equal(result.find(x => x.item_id === "123").rap, 1500);
+  assert.equal(result.find(x => x.item_id === "123").name, "Limited Hat");
+  assert.equal("rap" in result.find(x => x.item_id === "123"), false);
   assert.equal(result.find(x => x.item_id === "456").stock, 1);
+  assert.equal(result.find(x => x.item_id === "456").name, "Rare Face");
 });
 
 test("deduplicates copies repeated across pages by userAssetId", () => {
