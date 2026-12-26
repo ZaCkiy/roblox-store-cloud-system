@@ -76,4 +76,6 @@ new MutationObserver(records => {
  }
 }).observe(document.body, { childList: true, subtree: true });
 
+// Tab Pembuat Pesan
+document.body.append(el("script",{src:"/studio.js"}));
 })();
