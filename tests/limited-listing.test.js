@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildLimitedListingComponents, verifyLimitedListingComponents } from "../src/rolimons.js";
+import { buildLimitedListingComponents, verifyLimitedListingComponents, publishLimitedListing } from "../src/rolimons.js";
 
 test("Discord listing keeps the requested Components V2 structure and header", () => {
   const items = Array.from({ length: 13 }, (_, index) => ({
@@ -80,4 +80,63 @@ test("read-back verification requires exact component text, including names, sto
   assert.equal(verifyLimitedListingComponents(expected, wrongPrice).ok, false);
 
   assert.ok(expected[2].components[0].content.includes(items[0].name));
+});
+
+
+test("publishing reads price and collection from D1 and preserves both in Discord payload", async () => {
+  const inventoryRows = [
+    { item_id: "101", name: "Live Limited", stock: 3, price_idr: 125000, collection_name: "LIVE" },
+    { item_id: "202", name: "Other Limited", stock: 7, price_idr: 2650000, collection_name: "OTHER" }
+  ];
+  const settings = {
+    limited_listing_channel_id: "123456789012345678",
+    limited_inventory_last_updated_at: "2026-12-27T00:08:33.000Z",
+    rolimons_inventory_last_updated_at: "2026-12-27T00:08:33.000Z",
+    ticket_channel_id: "1585622348642394185",
+    limited_listing_message_id: ""
+  };
+  const writes = [];
+  let selectedSql = "";
+  let sentPayload;
+  const db = {
+    prepare(sql) {
+      selectedSql = sql;
+      let args = [];
+      const statement = {
+        bind(...values) { args = values; return statement; },
+        async first() { return { value: settings[args[0]] || "" }; },
+        async all() { return { results: inventoryRows }; },
+        async run() {
+          writes.push({ sql, args });
+          if (sql.includes("INSERT INTO settings")) settings[args[0]] = String(args[1]);
+          return { meta: { changes: 1 }; }
+        }
+      };
+      return statement;
+    }
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async (url, options = {}) => {
+    if (String(url).endsWith("/channels/123456789012345678/messages")) {
+      sentPayload = JSON.parse(options.body);
+      return new Response(JSON.stringify({ id: "987654321098765432", components: sentPayload.components }), { status: 200 });
+    }
+    if (String(url).endsWith("/channels/123456789012345678/messages/987654321098765432")) {
+      return new Response(JSON.stringify({ id: "987654321098765432", components: sentPayload.components }), { status: 200 });
+    }
+    throw new Error("Unexpected Discord URL: " + url);
+  };
+  try {
+    const result = await publishLimitedListing({ DB: db, DISCORD_BOT_TOKEN: "test-token" });
+    assert.equal(result.ok, true);
+    assert.equal(result.item_count, 2);
+    assert.match(selectedSql, /price_idr,collection_name/);
+    const live = sentPayload.components[2].components[0].content;
+    const other = sentPayload.components[2].components[2].content;
+    assert.match(live, /Live Limited\s+3\s+Rp\. 125\.000/);
+    assert.match(other, /Other Limited\s+7\s+Rp\. 2\.650\.000/);
+    assert.ok(writes.some(write => write.args[0] === "limited_listing_last_published_at"));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
