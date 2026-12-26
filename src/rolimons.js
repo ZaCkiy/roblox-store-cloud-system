@@ -336,7 +336,7 @@ export function buildLimitedListingComponents(items, timestamp = "") {
           type: 9,
           components: [{
             type: 10,
-            content: String(item.name || "Roblox Limited #" + item.item_id).replace(/[\\r\\n]/g, " ").slice(0, 100) +
+            content: String(item.name || "Roblox Limited #" + item.item_id).replace(/[\r\n]/g, " ").slice(0, 100) +
               "  |  **Stok: " + Math.max(0, Number(item.stock) || 0) + "**"
           }]
         }))
@@ -354,7 +354,7 @@ export function buildLimitedListingComponents(items, timestamp = "") {
 
 export async function publishLimitedListing(env) {
   const channel = String(await setting(env, "limited_listing_channel_id", "")).trim();
-  if (!/^\\d{15,22}$/.test(channel)) throw new Error("Limited Listing Channel ID belum dikonfigurasi di Beranda.");
+  if (!/^\d{15,22}$/.test(channel)) throw new Error("Limited Listing Channel ID belum dikonfigurasi di Beranda.");
   if (!env.DISCORD_BOT_TOKEN) throw new Error("DISCORD_BOT_TOKEN belum dikonfigurasi.");
   const [rows, timestamp] = await Promise.all([
     env.DB.prepare("SELECT item_id,name,stock FROM limited_inventory_items WHERE stock>0 ORDER BY name COLLATE NOCASE").all(),
