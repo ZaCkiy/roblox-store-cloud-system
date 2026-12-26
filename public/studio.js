@@ -65,3 +65,28 @@ window.tab=n=>{const on=n==="studio";base(n);$("panel-studio").classList.toggle(
 preview();if(location.hash==="#studio"&&!$("app").classList.contains("hidden"))tab("studio");
 new MutationObserver(()=>{if(location.hash==="#studio"&&!$("app").classList.contains("hidden"))tab("studio")}).observe($("app"),{attributeFilter:["class"]});
 })();
+// Pratinjau Discord untuk aksi yang sudah ada + identitas visual.
+(()=>{
+const h=s=>String(s??"").replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+const md=s=>h(s).replace(/^#{1,3} (.*)$/gm,"<h3>$1</h3>").replace(/^[*-] /gm,"• ").replace(/\*\*(.+?)\*\*/g,"<b>$1</b>");
+const box=(card,title)=>{card.insertAdjacentHTML("beforeend",'<h3 style="margin-top:20px">'+title+'</h3><div class="dc" aria-live="polite"></div>');return card.lastElementChild};
+const show=(el,text)=>el.innerHTML='<b class="who">Bot Toko</b> <small>APP</small><div>'+md(text)+'</div>';
+
+const dm=box($("panel-botChat").querySelector(".card"),"Pratinjau DM");
+const drawDm=()=>show(dm,$("botChatMessage")?.value||"Pesan DM akan tampil di sini.");
+$("panel-botChat").addEventListener("input",drawDm);drawDm();
+
+const list=box($("panel-home").querySelector(".card"),"Pratinjau Pricelist");
+show(list,"Buka Beranda setelah login untuk memuat data.");
+const drawList=async()=>{try{
+ const r=await fetch("/api/limited-inventory");if(!r.ok)return;
+ const items=(await r.json()).items.filter(i=>i.stock>0);
+ show(list,"### Pricelist Limited Item\n"+(items.slice(0,15).map(i=>"* "+i.name+" - "+i.stock+" - "+(i.price_idr?"Rp."+Number(i.price_idr).toLocaleString("id-ID"):"harga belum diatur")).join("\n")||"Belum ada item berstok.")+(items.length>15?"\n… "+(items.length-15)+" item lain":"")+"\n\nRingkasan data; susunan di Discord bisa berbeda dan juga memuat produk manual.");
+}catch{show(list,"Data inventory gagal dimuat.")}};
+new MutationObserver(()=>{if(!$("app").classList.contains("hidden"))drawList()}).observe($("app"),{attributeFilter:["class"]});
+document.querySelector('[data-tab="home"]').addEventListener("click",drawList);
+
+const icon=(n,s)=>'<img src="/icon-image/'+n+'.png" alt="" width="'+s+'" height="'+s+'" loading="lazy" decoding="async">';
+document.querySelector("#login .hero")?.insertAdjacentHTML("afterbegin",'<div style="display:flex;gap:12px;margin-bottom:8px">'+["price_tag","chat_bubble","checklist"].map(n=>icon(n,56)).join("")+'</div>');
+document.head.insertAdjacentHTML("beforeend",'<style>h1{font-size:clamp(20px,5vw,30px)}h2{font-size:clamp(17px,4vw,22px)}.card+.card{margin-top:16px}#panel-studio .card+.card{margin-top:0}@media(max-width:600px){.tabs{display:grid;grid-template-columns:1fr 1fr;position:static}.row>button{flex:1}}</style>');
+})();
