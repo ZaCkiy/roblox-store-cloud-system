@@ -3,8 +3,9 @@ import { discordApi } from "./discord.js";
 const ROLIMONS_BASE = "https://api.rolimons.com";
 const CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
 // Manual refreshes and scheduled jobs must respect Rolimons' anonymous API limits.
-const REQUEST_COOLDOWN_MS = 15 * 60 * 1000;
-const RATE_LIMIT_FALLBACK_MS = 60 * 60 * 1000;
+const REQUEST_COOLDOWN_MS = 60 * 1000;
+const RATE_LIMIT_FALLBACK_MS = 5 * 60 * 1000;
+const MAX_RATE_LIMIT_BACKOFF_MS = 60 * 60 * 1000;
 const INVENTORY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 const CATALOG_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_RETRY_MS = 5 * 60 * 1000;
@@ -26,6 +27,12 @@ function parseRetryAfter(value) {
   return Number.isFinite(date)?Math.max(0,date-Date.now()):0;
 }
 
+export function calculateRateLimitBackoff(attempt, retryAfterMs=0) {
+  const exponent=Math.min(Math.max(Number(attempt||1)-1,0),10);
+  const exponential=Math.min(RATE_LIMIT_FALLBACK_MS*(2**exponent),MAX_RATE_LIMIT_BACKOFF_MS);
+  return Math.max(Math.max(0,Number(retryAfterMs)||0),exponential);
+}
+
 async function fetchRolimonsJson(url) {
   const response=await fetch(url,{
     headers:{
@@ -40,7 +47,7 @@ async function fetchRolimonsJson(url) {
       ? "Rolimons membatasi permintaan (HTTP 429). Data terakhir tetap digunakan. Coba lagi setelah jeda."
       : "Rolimons returned HTTP "+response.status);
     error.status=response.status;
-    error.retryAfterMs=parseRetryAfter(response.headers.get("Retry-After"))|| (response.status===429?RATE_LIMIT_FALLBACK_MS:0);
+    error.retryAfterMs=parseRetryAfter(response.headers.get("Retry-After"));
     error.detail=body.slice(0,300);
     throw error;
   }
@@ -163,8 +170,18 @@ export async function syncRolimonsInventory(env,{force=false}={}) {
   const lastUpdated=String(await setting(env,"rolimons_inventory_last_updated_at",""));
   const cachedAt=Date.parse(lastUpdated)||0;
   const cachedFresh=cachedAt>0 && Date.now()-cachedAt<INVENTORY_CACHE_TTL_MS;
-  const retryAt=Number(await setting(env,"rolimons_inventory_retry_at","0"))||0;
+  let retryAt=Number(await setting(env,"rolimons_inventory_retry_at","0"))||0;
   const lastRequest=Number(await setting(env,"rolimons_inventory_last_request_at","0"))||0;
+  const rateLimitCount=Number(await setting(env,"rolimons_inventory_429_count","0"))||0;
+  // Recover old fixed one-hour cooldowns created by earlier versions. The new
+  // policy starts at five minutes and increases only if Rolimons returns 429 again.
+  if(retryAt>0 && lastRequest>0 && Math.abs((retryAt-lastRequest)-60*60*1000)<5000) {
+    const recoveredRetryAt=lastRequest+RATE_LIMIT_FALLBACK_MS;
+    if(recoveredRetryAt<retryAt) {
+      retryAt=recoveredRetryAt;
+      await setSetting(env,"rolimons_inventory_retry_at",retryAt);
+    }
+  }
   const cooldownUntil=lastRequest+REQUEST_COOLDOWN_MS;
   const waitUntil=Math.max(retryAt,cooldownUntil);
 
@@ -231,10 +248,15 @@ export async function syncRolimonsInventory(env,{force=false}={}) {
     await setSetting(env,"rolimons_inventory_last_updated_at",timestamp);
     await setSetting(env,"rolimons_inventory_sync_status","success");
     await setSetting(env,"rolimons_inventory_retry_at","0");
+    await setSetting(env,"rolimons_inventory_429_count","0");
     return {ok:true,cached:false,user_id:userId,item_count:owned.length,catalog_refreshed:catalog.refreshed,last_updated_at:timestamp,log_id:log.meta?.last_row_id||null};
   } catch(error) {
-    const retry=error.status===429?Math.max(error.retryAfterMs||0,RATE_LIMIT_FALLBACK_MS):0;
-    if(retry) await setSetting(env,"rolimons_inventory_retry_at",Date.now()+retry);
+    const failures=error.status===429?rateLimitCount+1:rateLimitCount;
+    const retry=error.status===429?calculateRateLimitBackoff(failures,error.retryAfterMs):0;
+    if(error.status===429) {
+      await setSetting(env,"rolimons_inventory_429_count",failures);
+      await setSetting(env,"rolimons_inventory_retry_at",Date.now()+retry);
+    }
     await env.DB.prepare("INSERT INTO limited_inventory_sync_logs(source,status,item_count,changed_count,error_message) VALUES('rolimons','failed',0,0,?)").bind(String(error.message||error).slice(0,500)).run().catch(()=>{});
     await setSetting(env,"rolimons_inventory_sync_status",error.status===429?"rate_limited":"failed");
     if(error.status===429 && cachedFresh) return {ok:true,cached:true,rate_limited:true,last_updated_at:lastUpdated,error:"Rolimons membatasi request. Stok dan thumbnail terakhir dipertahankan."};
