@@ -356,8 +356,18 @@ export async function publishLimitedListing(env) {
   const old=await setting(env,"limited_listing_message_id","");
   let message=null;
   if(old) {
-    try { message=await discordApi("/channels/"+channel+"/messages/"+old,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)}); }
-    catch(error) { if(error.status!==404) throw error; }
+    try {
+      message=await discordApi("/channels/"+channel+"/messages/"+old,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)});
+    } catch(error) {
+      // A saved message can become uneditable when it was created by another bot,
+      // moved to a channel the bot can no longer manage, or permissions changed.
+      // Try a fresh message once; if Send Messages is also missing, surface that
+      // Discord error instead of pretending the listing was updated.
+      if(error.status!==404 && error.status!==403) throw error;
+      console.warn("Limited listing message could not be edited; attempting a replacement message.",{
+        channel_id:channel,message_id:old,status:error.status
+      });
+    }
   }
   if(!message) message=await discordApi("/channels/"+channel+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
   const now=new Date().toISOString();

@@ -1,0 +1,23 @@
+name: Validate Pull Request
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - name: Validate JavaScript syntax
+        run: |
+          for file in src/*.js scripts/*.js public/ui.js; do
+            node --check "$file"
+          done
+          node scripts/check-html.js
+      - name: Run tests
+        run: npm test
