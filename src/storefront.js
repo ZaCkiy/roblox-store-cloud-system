@@ -735,6 +735,28 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
     }
   }
 
+  if(type===3 && customId.startsWith("limited_order:")) {
+    const [,kind,rawId]=customId.split(":");
+    const product=kind==="manual"
+      ? await env.DB.prepare("SELECT id,name,stock,price_idr FROM products WHERE id=? AND active=1").bind(Number(rawId)).first()
+      : await env.DB.prepare("SELECT item_id AS id,name,stock,price_idr FROM limited_inventory_items WHERE item_id=?").bind(String(rawId)).first();
+    if(!product) return reply("Produk tidak ditemukan atau sudah tidak tersedia.");
+    if(Number(product.stock||0)<1) return reply("Stok produk sedang kosong.");
+    if(Number(product.price_idr||0)<1) return reply("Harga produk belum ditetapkan Admin. Silakan hubungi Admin.");
+    const category=await getCategoryBySlug(env,"limited_item");
+    if(!category || Number(category.enabled)===0) return reply("Layanan Limited Item sedang tidak tersedia.");
+    const draftId=crypto.randomUUID().replaceAll("-","").slice(0,16);
+    const seed={item_name:String(product.name),listing_product_kind:kind,listing_product_id:String(product.id)};
+    await env.DB.prepare("INSERT INTO ticket_form_drafts(id,buyer_id,category_slug,answers_json,step,expires_at) VALUES(?,?,?,?,0,?)")
+      .bind(draftId,userId,"limited_item",JSON.stringify(seed),Math.floor(Date.now()/1000)+900).run();
+    const {rows}=buildModalRowsForStep(category.fields,1);
+    for(const row of rows) for(const input of row.components||[]) {
+      if(input.custom_id==="item_name") input.value=String(product.name).slice(0,100);
+      if(input.custom_id==="quantity") input.value="1";
+    }
+    return Response.json({type:9,data:{custom_id:"storefront_svc_modal:limited_item:1:"+draftId,title:"Order "+String(product.name).slice(0,28),components:rows}});
+  }
+
   const isMenuClick = type===3 && (customId==="storefront_buy_robux" || customId==="storefront_buy_limited" || customId.startsWith("storefront_svc:"));
   if (isMenuClick) {
     const enabled=await setting(env,"main_menu_enabled","1");
@@ -834,6 +856,14 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
       await env.DB.prepare("DELETE FROM ticket_form_drafts WHERE id=?").bind(draftId).run().catch(()=>{});
     }
 
+    if(category.slug==="limited_item" && merged.listing_product_id) {
+      const selected=merged.listing_product_kind==="manual"
+        ? await env.DB.prepare("SELECT name,stock,price_idr FROM products WHERE id=? AND active=1").bind(Number(merged.listing_product_id)).first()
+        : await env.DB.prepare("SELECT name,stock,price_idr FROM limited_inventory_items WHERE item_id=?").bind(String(merged.listing_product_id)).first();
+      const requested=Math.max(1,Number(merged.quantity||1));
+      if(!selected || Number(selected.price_idr||0)<1) return reply("Produk sudah tidak tersedia atau harganya belum ditetapkan.");
+      if(requested>Number(selected.stock||0)) return reply("Stok "+String(selected.name||"produk")+" tersisa "+Number(selected.stock||0)+". Kurangi jumlah pesanan.");
+    }
     const code=category.pricing?.allow_discount_code ? String(merged.discount_code||"") : "";
     const check=await coupon(env,code);
     if (!check.ok) return reply(check.error);
@@ -841,7 +871,13 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
 
     ctx.waitUntil(
       createTicket(env,interaction,category,merged,check)
-        .then(ticket=>followup(env,interaction,{content:"Tiket berhasil dibuat: <#"+ticket.channel+">. ID #"+ticket.id}))
+        .then(async ticket=>{
+          if(merged.listing_product_id) {
+            await env.DB.prepare("INSERT INTO ticket_field_values(ticket_id,field_key,label_snapshot,field_type,value_text) VALUES(?,?,?,?,?)")
+              .bind(ticket.id,"listing_product_id","Listing Product ID","short_text",String(merged.listing_product_kind||"inventory")+":"+String(merged.listing_product_id)).run().catch(error=>console.error("Listing product reference log failed",error));
+          }
+          return followup(env,interaction,{content:"Tiket berhasil dibuat: <#"+ticket.channel+">. ID #"+ticket.id});
+        })
         .catch(error=>{
           console.error("Storefront ticket creation failed",error);
           return followup(env,interaction,{content:"Gagal membuat tiket: "+String(error.message || "Kesalahan server").slice(0,300)}).catch(()=>{});

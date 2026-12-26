@@ -14,7 +14,7 @@ database_id = "294ec8a5-2f25-4d38-bbf2-580a29dbff42"
 migrations_dir = "migrations"
 
 [triggers]
-crons = ["*/5 * * * *"]
+crons = ["*/5 * * * *", "0 17 * * 0"]
 
 [vars]
 APP_ENV = "production"
