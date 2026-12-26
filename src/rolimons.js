@@ -342,15 +342,27 @@ export function buildLimitedListingComponents(items, timestamp = "", ticketChann
   const formatPrice = value => "Rp. " + new Intl.NumberFormat("id-ID", {
     maximumFractionDigits: 0
   }).format(Math.max(0, Number(value) || 0));
-  const formatItem = item =>
-    String(item.name || "Roblox Limited #" + item.item_id).replace(/[\r\n]/g, " ").slice(0, 100) +
-    " ➜ **Stok: " + Math.max(0, Number(item.stock) || 0) + "** ➜ " + formatPrice(item.price_idr);
   const liveItems = activeItems.filter(item => String(item.collection_name || "LIVE").toUpperCase() === "LIVE");
   const otherItems = activeItems.filter(item => String(item.collection_name || "LIVE").toUpperCase() === "OTHER");
-  const collectionText = (title, collectionItems) =>
-    "**" + title + "**\n" + (collectionItems.length
-      ? collectionItems.map(formatItem).join("\n")
-      : "Belum ada item.");
+  const collectionText = (title, collectionItems) => {
+    if (!collectionItems.length) return "**" + title + "**\nBelum ada item.";
+    const rows = collectionItems.map(item => ({
+      name: String(item.name || "Roblox Limited #" + item.item_id).replace(/[\r\n]/g, " ").slice(0, 36),
+      stock: String(Math.max(0, Number(item.stock) || 0)),
+      price: formatPrice(item.price_idr)
+    }));
+    const nameWidth = Math.max("Nama Item".length, ...rows.map(row => row.name.length));
+    const stockWidth = Math.max("Stok".length, ...rows.map(row => row.stock.length));
+    const priceWidth = Math.max("Harga".length, ...rows.map(row => row.price.length));
+    const line = (name, stock, price) =>
+      name.padEnd(nameWidth) + "  " + stock.padStart(stockWidth) + "  " + price.padStart(priceWidth);
+    const table = [
+      line("Nama Item", "Stok", "Harga"),
+      "-".repeat(nameWidth) + "  " + "-".repeat(stockWidth) + "  " + "-".repeat(priceWidth),
+      ...rows.map(row => line(row.name, row.stock, row.price))
+    ].join("\n");
+    return "**" + title + "**\n\`\`\`\n" + table + "\n\`\`\`";
+  };
   const safeTicketChannel = /^\d{15,22}$/.test(String(ticketChannelId))
     ? String(ticketChannelId)
     : "1585622348642394185";
