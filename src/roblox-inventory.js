@@ -18,6 +18,18 @@ export function calculateRobloxBackoff(attempt, retryAfter = 0) {
   return Math.max(Math.max(0, Number(retryAfter) || 0), Math.min(BASE_BACKOFF_MS * (2 ** exponent), MAX_BACKOFF_MS));
 }
 
+export function countChangedInventoryItems(existingRows, nextItems) {
+  const existingById = new Map((existingRows || []).map(row => [String(row.item_id), row]));
+  const nextIds = new Set((nextItems || []).map(item => String(item.item_id)));
+  const changedStocks = (nextItems || []).filter(item =>
+    Number(existingById.get(String(item.item_id))?.stock || 0) !== Number(item.stock || 0)
+  ).length;
+  const removedItems = [...existingById.keys()].filter(id =>
+    !nextIds.has(id) && Number(existingById.get(id)?.stock || 0) > 0
+  ).length;
+  return changedStocks + removedItems;
+}
+
 export function normalizeRobloxCollectibles(payload) {
   if (!payload || !Array.isArray(payload.data)) {
     throw new Error("Roblox Inventory API mengembalikan format tidak dikenal. Data lama tetap dipertahankan.");
@@ -146,9 +158,7 @@ export async function syncRobloxInventory(env, { force = false } = {}) {
         thumbnail_url: ""
       };
     });
-    const previousById = existingById;
-    const changedCount = payload.filter(item => Number(previousById.get(item.item_id)?.stock || 0) !== item.stock).length
-      + [...previousById.keys()].filter(id => !ids.includes(id) && Number(previousById.get(id)?.stock || 0) > 0).length;
+    const changedCount = countChangedInventoryItems(existing.results || [], payload);
     const jsonPayload = JSON.stringify(payload);
     const upsert = env.DB.prepare(
       "INSERT INTO limited_inventory_items(item_id,name,acronym,rap,value,stock,price_idr,thumbnail_url,collection_name,last_seen_at,updated_at) " +
