@@ -745,8 +745,13 @@ export default {
       }
       // Ulangi sinkronisasi yang belum sukses; cooldown dan backoff 429 tetap dipatuhi di rolimons.js.
       try {
-        const state=await env.DB.prepare("SELECT value FROM settings WHERE key='limited_inventory_sync_status'").first();
-        if(state?.value!=="success") await syncRobloxInventory(env);
+        const [state,lastUpdated]=await Promise.all([
+          env.DB.prepare("SELECT value FROM settings WHERE key='limited_inventory_sync_status'").first(),
+          env.DB.prepare("SELECT value FROM settings WHERE key='limited_inventory_last_updated_at'").first()
+        ]);
+        const lastSyncAt=Date.parse(lastUpdated?.value||"");
+        const inventoryIsStale=!Number.isFinite(lastSyncAt)||Date.now()-lastSyncAt>=15*60*1000;
+        if(state?.value!=="success"||inventoryIsStale) await syncRobloxInventory(env);
       } catch(error) {
         console.warn("Roblox inventory retry pending:",error.message);
       }
