@@ -123,6 +123,7 @@ function renderLimitedInventory(data){
  const last=formatJakartaTime(data?.last_updated_at);
  $("rolimonsLastUpdated").textContent=last+" WIB";$("limitedInventoryLastUpdated").textContent="Last Updated: "+last+" WIB";
  const provider=data?.provider==="roblox_open_cloud"?"Roblox Open Cloud":"Roblox Inventory API";
+ const authNotice=data?.auth_mode==="api_key"?"Open Cloud API key aktif.":"Akses publik sementara. Tambahkan Worker Secret ROBLOX_OPEN_CLOUD_API_KEY sebelum 15 Januari 2027.";
  if(data?.status==="rate_limited"){
   const retry=Number(data.retry_at||0);
   const retryText=retry>0?new Intl.DateTimeFormat("id-ID",{timeZone:"Asia/Jakarta",dateStyle:"short",timeStyle:"short"}).format(new Date(retry))+" WIB":"setelah jeda dari Roblox";
@@ -132,7 +133,7 @@ function renderLimitedInventory(data){
   $("rolimonsSyncStatus").textContent="Sinkronisasi Roblox gagal. Data lama tidak dihapus."+ (latest?.error_message?" "+latest.error_message:"");
  }else if(data?.status==="success"){
   const copies=Number(data.copy_count)||items.reduce((sum,item)=>sum+Number(item.stock||0),0);
-  $("rolimonsSyncStatus").textContent="Inventory "+provider+" tersimpan. "+items.filter(item=>Number(item.stock)>0).length+" jenis item, "+copies+" salinan. "+Number(data.page_count||0)+" halaman berhasil dibaca.";
+  $("rolimonsSyncStatus").textContent="Inventory "+provider+" tersimpan. "+items.filter(item=>Number(item.stock)>0).length+" jenis item, "+copies+" salinan. "+Number(data.page_count||0)+" halaman berhasil dibaca. "+authNotice;
  }else{
   $("rolimonsSyncStatus").textContent="Belum ada sinkronisasi inventory Roblox yang berhasil.";
  }
