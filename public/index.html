@@ -116,7 +116,7 @@ let manualIconData="";
 function formatJakartaTime(value){
  if(!value)return "Belum pernah disinkronkan";
  const date=new Date(value);if(Number.isNaN(date.getTime()))return "Belum pernah disinkronkan";
- return new Intl.DateTimeFormat("id-ID",{timeZone:"Asia/Jakarta",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(date).replace(",","-");
+ const p=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Jakarta",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(date);const v=Object.fromEntries(p.map(x=>[x.type,x.value]));return v.day+"/"+v.month+"/"+v.year+"-"+v.hour+":"+v.minute;
 }
 function renderLimitedInventory(data){
  const items=Array.isArray(data?.items)?data.items:[];

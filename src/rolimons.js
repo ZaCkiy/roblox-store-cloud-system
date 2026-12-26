@@ -32,7 +32,7 @@ async function fetchRolimonsJson(url) {
   catch { throw new Error("Rolimons returned invalid JSON."); }
 }
 
-function normalizeItemDetails(payload) {
+export function normalizeItemDetails(payload) {
   const source=payload?.items||payload?.assets||payload?.data?.items||{};
   const result=[];
   for(const [rawId,data] of Object.entries(source)) {
@@ -49,7 +49,7 @@ function normalizeItemDetails(payload) {
   return result;
 }
 
-function normalizeThumbnails(payload) {
+export function normalizeThumbnails(payload) {
   const source=payload?.items||payload?.assets||payload?.thumbs||{};
   return Object.fromEntries(Object.entries(source).filter(([id,url])=>/^\d+$/.test(String(id))&&typeof url==="string"&&/^https:\/\//i.test(url)));
 }
@@ -92,7 +92,7 @@ async function refreshCatalog(env,force=false) {
   return {refreshed:true,count:items.length};
 }
 
-function getInventoryMap(payload) {
+export function getInventoryMap(payload) {
   const map=payload?.playerAssets||payload?.player_assets||payload?.assets;
   if(!map||typeof map!=="object"||Array.isArray(map)) throw new Error("Format inventory Rolimons tidak dikenali. Stok lama dipertahankan.");
   if(payload?.success===false) throw new Error(String(payload?.message||"Rolimons gagal membaca inventory."));
@@ -203,13 +203,14 @@ export async function publishLimitedListing(env) {
   if(!/^\d{15,22}$/.test(channel)) throw new Error("Limited Listing Channel ID belum dikonfigurasi di Beranda.");
   if(!env.DISCORD_BOT_TOKEN) throw new Error("DISCORD_BOT_TOKEN belum dikonfigurasi.");
   const channelForOrders=String(await setting(env,"ticket_channel_id","")).trim();
+  const publicOrigin=String(env.STORE_PUBLIC_ORIGIN||"https://roblox-store-cloud-system.mohmuzaki16.workers.dev").replace(/\\/$/,"");
   const [live,other]=await Promise.all([
     env.DB.prepare("SELECT item_id,name,stock,price_idr,rap,value,thumbnail_url FROM limited_inventory_items WHERE stock>0 AND collection_name='LIVE' AND price_idr>0 ORDER BY name COLLATE NOCASE LIMIT 5").all(),
     env.DB.prepare("SELECT id,name,stock,price_idr,icon_data FROM products WHERE active=1 AND stock>0 ORDER BY name COLLATE NOCASE LIMIT 5").all()
   ]);
   const timestamp=await setting(env,"rolimons_inventory_last_updated_at","");
   const formatted=timestamp
-    ? new Intl.DateTimeFormat("id-ID",{timeZone:"Asia/Jakarta",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).format(new Date(timestamp)).replace(",","-")
+    ? (()=>{const p=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Jakarta",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(timestamp));const v=Object.fromEntries(p.map(x=>[x.type,x.value]));return v.day+"/"+v.month+"/"+v.year+"-"+v.hour+":"+v.minute})()
     : "Belum ada sinkronisasi";
   const components=[
     {type:10,content:"### 👑 FS STORE — PRICELIST ITEM LIMITED"},
@@ -220,11 +221,15 @@ export async function publishLimitedListing(env) {
     const children=[{type:10,content:"**"+title+"**"}];
     for(const item of items) {
       const name=String(item.name||"Item").replace(/[\r\n]/g," ").slice(0,100);
-      children.push({
+      const section={
         type:9,
-        components:[{type:10,content:name+" ➜ "+new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:0}).format(Number(item.price_idr||0))+" ➜ **Stok: "+Number(item.stock||0)+"**"}],
-        accessory:{type:11,media:{url:kind==="manual"?"https://www.rolimons.com/item/"+item.id:String(item.thumbnail_url||"https://www.rolimons.com/item/"+item.item_id)}}
-      });
+        components:[{type:10,content:name+" ➜ "+new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:0}).format(Number(item.price_idr||0))+" ➜ **Stok: "+Number(item.stock||0)+"**"}]
+      };
+      const thumb=kind==="manual"
+        ? (item.icon_data?publicOrigin+"/media/products/"+item.id:"")
+        : String(item.thumbnail_url||"");
+      if(/^https:\\/\\//i.test(thumb)) section.accessory={type:11,media:{url:thumb}};
+      children.push(section);
     }
     if(items.length) {
       children.push({type:1,components:items.map(item=>({type:2,style:1,label:"Order",custom_id:"limited_order:"+kind+":"+(kind==="manual"?item.id:item.item_id)}))});

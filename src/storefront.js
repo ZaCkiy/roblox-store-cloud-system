@@ -863,6 +863,7 @@ export async function handleStorefrontInteraction(env, interaction, ctx) {
       const requested=Math.max(1,Number(merged.quantity||1));
       if(!selected || Number(selected.price_idr||0)<1) return reply("Produk sudah tidak tersedia atau harganya belum ditetapkan.");
       if(requested>Number(selected.stock||0)) return reply("Stok "+String(selected.name||"produk")+" tersisa "+Number(selected.stock||0)+". Kurangi jumlah pesanan.");
+      merged.item_name=String(selected.name||merged.item_name||"Limited Item");
     }
     const code=category.pricing?.allow_discount_code ? String(merged.discount_code||"") : "";
     const check=await coupon(env,code);
