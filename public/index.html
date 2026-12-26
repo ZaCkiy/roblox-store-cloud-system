@@ -148,7 +148,7 @@ function renderLimitedInventory(data){
  }else{
   $("rolimonsSyncStatus").textContent="Belum ada sinkronisasi inventory Roblox yang berhasil.";
  }
- const cooldownUntil=Math.max(Number(data?.retry_at||0),Number(data?.last_request_at||0)+15000);
+ const cooldownUntil=Number(data?.cooldown_until||Math.max(Number(data?.retry_at||0),Number(data?.last_request_at||0)+15000));
  if(cooldownUntil>Date.now()) startInventoryCooldown(cooldownUntil);
  else stopInventoryCooldown();
  $("limitedInventoryList").innerHTML=items.map(item=>'<article class="inventory-item"><div class="inventory-info"><div class="inventory-name">'+esc(item.name)+'</div><div class="inventory-meta">Stok: <b>'+Number(item.stock||0)+'</b></div><div class="inventory-edit"><label class="label" for="limited_price_'+item.item_id+'">Harga jual (Rp)</label><input id="limited_price_'+item.item_id+'" type="number" min="0" step="1" value="'+Number(item.price_idr||0)+'" placeholder="Harga jual"><label class="label" for="limited_collection_'+item.item_id+'">Collection</label><select id="limited_collection_'+item.item_id+'"><option value="LIVE" '+(item.collection_name==="LIVE"?"selected":"")+' >Live Collection</option><option value="OTHER" '+(item.collection_name==="OTHER"?"selected":"")+' >Other Collection</option></select><button class="secondary" data-id="'+item.item_id+'" onclick="saveLimitedItem(this.dataset.id)">Simpan Harga</button></div></div></article>').join("")||'<div class="empty-state">Data inventory Limited belum tersedia. Tekan Update Now untuk mengambil data dari Roblox.</div>';
