@@ -327,7 +327,7 @@ export function isLimitedListingStale(lastUpdatedAt, lastPublishedAt) {
   return lastUpdated > 0 && lastPublished < lastUpdated;
 }
 
-export function buildLimitedListingComponents(items, timestamp = "") {
+export function buildLimitedListingComponents(items, timestamp = "", ticketChannelId = "1585622348642394185") {
   const formatted = timestamp
     ? (() => {
         const parts = new Intl.DateTimeFormat("en-GB", {
@@ -335,36 +335,47 @@ export function buildLimitedListingComponents(items, timestamp = "") {
           hour: "2-digit", minute: "2-digit", hourCycle: "h23"
         }).formatToParts(new Date(timestamp));
         const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
-        return values.day + "/" + values.month + "/" + values.year + " " + values.hour + ":" + values.minute;
+        return values.day + "/" + values.month + "/" + values.year + "-" + values.hour + ":" + values.minute;
       })()
-    : "Belum ada sinkronisasi";
-  const components = [
-    { type: 10, content: "### 👑 DC STORE | ROBLOX LIMITED INVENTORY" },
-    { type: 10, content: "Data inventory dari Roblox. Nama item dan stok diperbarui otomatis.\nLast Updated: **" + formatted + " WIB**" }
-  ];
+    : "Belum tersedia";
   const activeItems = (items || []).filter(item => Number(item.stock) > 0);
-  for (let offset = 0; offset < activeItems.length; offset += 8) {
-    const pageItems = activeItems.slice(offset, offset + 8);
-    components.push({
+  const formatPrice = value => "Rp. " + new Intl.NumberFormat("id-ID", {
+    maximumFractionDigits: 0
+  }).format(Math.max(0, Number(value) || 0));
+  const formatItem = item =>
+    String(item.name || "Roblox Limited #" + item.item_id).replace(/[\r\n]/g, " ").slice(0, 100) +
+    " ➜ **Stok: " + Math.max(0, Number(item.stock) || 0) + "** ➜ " + formatPrice(item.price_idr);
+  const liveItems = activeItems.filter(item => String(item.collection_name || "LIVE").toUpperCase() === "LIVE");
+  const otherItems = activeItems.filter(item => String(item.collection_name || "LIVE").toUpperCase() === "OTHER");
+  const collectionText = (title, collectionItems) =>
+    "**" + title + "**\n" + (collectionItems.length
+      ? collectionItems.map(formatItem).join("\n")
+      : "Belum ada item.");
+  const safeTicketChannel = /^\d{15,22}$/.test(String(ticketChannelId))
+    ? String(ticketChannelId)
+    : "1585622348642394185";
+
+  return [
+    { type: 10, content: "### 👑 FS STORE — PRICELIST ITEM LIMITED" },
+    {
+      type: 10,
+      content: "↳ Harga di bawah dapat berubah sewaktu-waktu sesuai value marketplace\n" +
+        "↳ Harga di bawah telah di sesuaikan untuk harga market sekarang\n" +
+        "↳ Jam Operasional: 15.00 – 22.00 WIB\n\n" +
+        "**Last Updated: " + formatted + " (Realtime)**"
+    },
+    {
       type: 17,
       accent_color: 15548997,
       components: [
-        { type: 10, content: "**LIMITED INVENTORY " + (Math.floor(offset / 8) + 1) + "**" },
-        ...pageItems.map(item => ({
-          type: 10,
-          content: String(item.name || "Roblox Limited #" + item.item_id).replace(/[\r\n]/g, " ").slice(0, 100) +
-            "  |  **Stok: " + Math.max(0, Number(item.stock) || 0) + "**"
-        }))
+        { type: 10, content: collectionText("Live COLLECTION", liveItems) },
+        { type: 14, spacing: 1 },
+        { type: 10, content: collectionText("Other COLLECTION", otherItems) }
       ]
-    });
-  }
-  if (!activeItems.length) {
-    components.push({ type: 10, content: "Belum ada Limited Item dengan stok tersedia." });
-  }
-  components.push({ type: 14, spacing: 1 });
-  components.push({ type: 10, content: "Jumlah: **" + activeItems.length + " jenis item** · **" +
-    activeItems.reduce((sum, item) => sum + Math.max(0, Number(item.stock) || 0), 0) + " salinan**" });
-  return components;
+    },
+    { type: 14, spacing: 1 },
+    { type: 10, content: "OrderHere <#" + safeTicketChannel + ">" }
+  ];
 }
 
 export async function publishLimitedListing(env) {
@@ -376,7 +387,8 @@ export async function publishLimitedListing(env) {
     setting(env, "limited_inventory_last_updated_at", await setting(env, "rolimons_inventory_last_updated_at", ""))
   ]);
   const items = rows.results || [];
-  const components = buildLimitedListingComponents(items, timestamp);
+  const ticketChannelId = await setting(env, "ticket_channel_id", "1585622348642394185");
+  const components = buildLimitedListingComponents(items, timestamp, ticketChannelId);
   const payload = { flags: 32768, allowed_mentions: { parse: [] }, components };
   const old = await setting(env, "limited_listing_message_id", "");
   let message = null;
