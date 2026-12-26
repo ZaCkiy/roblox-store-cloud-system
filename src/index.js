@@ -73,8 +73,18 @@ async function adminApi(request, env, url) {
   }
   if (url.pathname === "/api/limited-inventory/price" && request.method === "POST") {
     const body=await request.json().catch(()=>({}));
-    try { return json(await saveLimitedItem(env,body)); }
-    catch(error) { return json({error:error.message||"Harga item gagal disimpan."},400); }
+    try {
+      const saved=await saveLimitedItem(env,body);
+      let listing=null,listing_error="";
+      try { listing=await publishLimitedListing(env); }
+      catch(error) {
+        listing_error=String(error.message||error);
+        console.error("Limited listing publish after item price save failed:",error);
+      }
+      return json({ok:true,saved,listing,listing_error});
+    } catch(error) {
+      return json({error:error.message||"Harga item gagal disimpan."},400);
+    }
   }
   if (url.pathname === "/api/limited-listing/settings" && request.method === "POST") {
     const body=await request.json().catch(()=>({}));
