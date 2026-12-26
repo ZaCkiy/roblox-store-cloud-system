@@ -767,7 +767,11 @@ export default {
         console.warn("Roblox inventory retry or Discord listing publish pending:",error.message);
       }
       const payload = await buildDashboardEmbed(env);
-      await upsertDashboard(env,payload);
+      try {
+        await upsertDashboard(env,payload);
+      } catch(error) {
+        console.warn("Dashboard channel update skipped; inventory listing sync remains independent:",error.message);
+      }
     })());
   }
 };
