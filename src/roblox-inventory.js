@@ -18,6 +18,16 @@ export function calculateRobloxBackoff(attempt, retryAfter = 0) {
   return Math.max(Math.max(0, Number(retryAfter) || 0), Math.min(BASE_BACKOFF_MS * (2 ** exponent), MAX_BACKOFF_MS));
 }
 
+export function getRobloxCooldown(lastRequestAt = 0, retryAt = 0, now = Date.now()) {
+  const retry = Math.max(0, Number(retryAt) || 0);
+  const safeUntil = Math.max(retry, (Number(lastRequestAt) || 0) + REQUEST_COOLDOWN_MS);
+  return {
+    status: retry > now ? "rate_limited" : safeUntil > now ? "cooldown" : "ready",
+    cooldown_until: safeUntil,
+    remaining_ms: Math.max(0, safeUntil - now)
+  };
+}
+
 export function countChangedInventoryItems(existingRows, nextItems) {
   const existingById = new Map((existingRows || []).map(row => [String(row.item_id), row]));
   const nextIds = new Set((nextItems || []).map(item => String(item.item_id)));
@@ -138,12 +148,12 @@ export async function syncRobloxInventory(env, { force = false } = {}) {
   const now = Date.now();
   const retryAt = Number(await getSetting(env, "limited_inventory_retry_at", "0")) || 0;
   const lastRequest = Number(await getSetting(env, "limited_inventory_last_request_at", "0")) || 0;
-  const cooldownUntil = lastRequest + REQUEST_COOLDOWN_MS;
-  if (retryAt > now) return cachedResult(env, userId, "rate_limited", "Roblox sedang membatasi request. Data tersimpan tetap dipakai.", {
-    retry_at: retryAt, cooldown_until: retryAt, remaining_ms: retryAt - now
+  const cooldown = getRobloxCooldown(lastRequest, retryAt, now);
+  if (cooldown.status === "rate_limited") return cachedResult(env, userId, "rate_limited", "Roblox sedang membatasi request. Data tersimpan tetap dipakai.", {
+    retry_at: retryAt, ...cooldown
   });
-  if (cooldownUntil > now) return cachedResult(env, userId, "cooldown", "Sinkronisasi terakhir baru saja dijalankan. Data tersimpan tetap dipakai.", {
-    retry_at: 0, cooldown_until: cooldownUntil, remaining_ms: cooldownUntil - now
+  if (cooldown.status === "cooldown") return cachedResult(env, userId, "cooldown", "Sinkronisasi terakhir baru saja dijalankan. Data tersimpan tetap dipakai.", {
+    retry_at: 0, ...cooldown
   });
   await setSetting(env, "limited_inventory_last_request_at", now);
   const failures = Number(await getSetting(env, "limited_inventory_429_count", "0")) || 0;
