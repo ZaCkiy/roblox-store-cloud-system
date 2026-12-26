@@ -143,7 +143,7 @@ function renderRolimonsTracking(data){
  const base=el.textContent||"";
  const lastAttempt=Number(data?.last_request_at||0);
  const retryAt=Number(data?.retry_at||0);
- const cooldownUntil=Math.max(retryAt,lastAttempt?lastAttempt+15*60*1000:0);
+ const cooldownUntil=Math.max(retryAt,lastAttempt?lastAttempt+60*1000:0);
  const latest=Array.isArray(data?.logs)?data.logs[0]:null;
  const jakarta=value=>new Intl.DateTimeFormat("id-ID",{timeZone:"Asia/Jakarta",dateStyle:"short",timeStyle:"medium"}).format(new Date(value))+" WIB";
  const attemptText=lastAttempt?jakarta(lastAttempt):"Belum ada request";
