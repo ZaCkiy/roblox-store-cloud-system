@@ -736,6 +736,13 @@ export default {
         }
         return;
       }
+      // Ulangi sinkronisasi yang belum sukses; cooldown dan backoff 429 tetap dipatuhi di rolimons.js.
+      try {
+        const state=await env.DB.prepare("SELECT value FROM settings WHERE key='rolimons_inventory_sync_status'").first();
+        if(state?.value!=="success") await syncRolimonsInventory(env);
+      } catch(error) {
+        console.warn("Rolimons retry pending:",error.message);
+      }
       const payload = await buildDashboardEmbed(env);
       await upsertDashboard(env,payload);
     })());
