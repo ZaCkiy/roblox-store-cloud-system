@@ -85,8 +85,7 @@ test("read-back verification requires exact component text, including names, sto
 
 test("publishing reads price and collection from D1 and preserves both in Discord payload", async () => {
   const inventoryRows = [
-    { item_id: "101", name: "Live Limited", stock: 3, price_idr: 125000, collection_name: "LIVE" },
-    { item_id: "202", name: "Other Limited", stock: 7, price_idr: 2650000, collection_name: "OTHER" }
+    { item_id: "101", name: "Live Limited", stock: 3, price_idr: 125000, collection_name: "LIVE" }
   ];
   const manualRows = [
     { id: 19, name: "Poison Horns", stock: 1, price_idr: 110000000, active: 1 },
@@ -133,16 +132,16 @@ test("publishing reads price and collection from D1 and preserves both in Discor
   try {
     const result = await publishLimitedListing({ DB: db, DISCORD_BOT_TOKEN: "test-token" });
     assert.equal(result.ok, true);
-    assert.equal(result.item_count, 4);
+    assert.equal(result.item_count, 3);
     assert.equal(result.live_item_count, 1);
-    assert.equal(result.other_item_count, 3);
+    assert.equal(result.other_item_count, 2);
     assert.equal(result.manual_product_count, 2);
     assert.ok(queries.some(sql => /SELECT item_id,name,stock,price_idr,collection_name FROM limited_inventory_items/.test(sql)));
     assert.ok(queries.some(sql => /SELECT id,name,stock,price_idr,active FROM products WHERE active=1 AND stock>0/.test(sql)));
     const live = sentPayload.components[2].components[0].content;
     const other = sentPayload.components[2].components[2].content;
     assert.match(live, /Live Limited\s+3\s+Rp\. 125\.000/);
-    assert.match(other, /Other Limited\s+7\s+Rp\. 2\.650\.000/);
+    assert.doesNotMatch(live, /Poison Horns|Frozen Horns/);
     assert.match(other, /Poison Horns\s+1\s+Rp\. 110\.000\.000/);
     assert.match(other, /Frozen Horns\s+1\s+Rp\. 145\.000\.000/);
     assert.ok(writes.some(write => write.args[0] === "limited_listing_last_published_at"));
@@ -152,55 +151,36 @@ test("publishing reads price and collection from D1 and preserves both in Discor
 });
 
 
-test("saving a Limited item verifies persisted price and collection before publishing", async () => {
-  const row = { item_id: "202", price_idr: 2650000, collection_name: "OTHER" };
+test("saving a Roblox inventory item changes price only and never reclassifies LIVE", async () => {
+  const row = { item_id: "202", price_idr: 0, collection_name: "OTHER" };
   const db = {
     prepare(sql) {
       let args = [];
       const statement = {
         bind(...values) { args = values; return statement; },
         async run() {
-          assert.match(sql, /UPDATE limited_inventory_items SET price_idr=\?,collection_name=\?/);
+          assert.match(sql, /UPDATE limited_inventory_items SET price_idr=\?,updated_at/);
+          assert.doesNotMatch(sql, /collection_name\\s*=/);
           row.price_idr = args[0];
-          row.collection_name = args[1];
           return { meta: { changes: 1 } };
         },
         async first() {
-          assert.match(sql, /SELECT price_idr,collection_name FROM limited_inventory_items/);
-          return { price_idr: row.price_idr, collection_name: row.collection_name };
+          assert.match(sql, /SELECT price_idr FROM limited_inventory_items/);
+          return { price_idr: row.price_idr };
         }
       };
       return statement;
     }
   };
   const result = await saveLimitedItem({ DB: db }, { item_id: "202", price_idr: 2650000, collection_name: "OTHER" });
-  assert.deepEqual(result, { ok: true, item_id: "202", price_idr: 2650000, collection_name: "OTHER" });
-});
-
-test("saving an item as OTHER makes it appear in the Discord Other Collection section", async () => {
-  const row = { item_id: "303", name: "Verified Other Item", stock: 2, price_idr: 0, collection_name: "LIVE" };
-  const db = {
-    prepare(sql) {
-      let args = [];
-      const statement = {
-        bind(...values) { args = values; return statement; },
-        async run() {
-          assert.match(sql, /UPDATE limited_inventory_items SET price_idr=\?,collection_name=\?/);
-          row.price_idr = args[0];
-          row.collection_name = args[1];
-          return { meta: { changes: 1 } };
-        },
-        async first() { return { price_idr: row.price_idr, collection_name: row.collection_name }; }
-      };
-      return statement;
-    }
-  };
-  const saved = await saveLimitedItem({ DB: db }, { item_id: row.item_id, price_idr: 875000, collection_name: "OTHER" });
-  assert.equal(saved.collection_name, "OTHER");
-  assert.equal(row.price_idr, 875000);
-  const components = buildLimitedListingComponents([row]);
-  assert.match(components[2].components[0].content, /Belum ada item/);
-  assert.match(components[2].components[2].content, /Verified Other Item\s+2\s+Rp\. 875\.000/);
+  assert.deepEqual(result, { ok: true, item_id: "202", price_idr: 2650000, collection_name: "LIVE" });
+  assert.equal(row.collection_name, "OTHER", "the save operation must not mutate inventory classification");
+  const merged = combineLimitedListingItems([{
+    item_id: row.item_id, name: "Roblox source item", stock: 1, price_idr: row.price_idr, collection_name: row.collection_name
+  }], []);
+  const components = buildLimitedListingComponents(merged);
+  assert.match(components[2].components[0].content, /Roblox source item\\s+1\\s+Rp\\. 2\\.650\\.000/);
+  assert.match(components[2].components[2].content, /Belum ada item/);
 });
 
 test("manual products are merged into OTHER while LIVE inventory values remain unchanged", () => {
