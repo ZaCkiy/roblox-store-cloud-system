@@ -1,5 +1,5 @@
 import { verifyDiscordRequest, signSession, verifySessionCookie } from "./security.js";
-import { listLimitedInventory, saveLimitedItem, publishLimitedListing } from "./rolimons.js";
+import { listLimitedInventory, saveLimitedItem, publishLimitedListing, isLimitedListingStale } from "./rolimons.js";
 import { syncRobloxInventory } from "./roblox-inventory.js";
 import { registerCommands, upsertDashboard, discordApi } from "./discord.js";
 import { buildDashboardEmbed, dashboardData, rupiah, syncMemberCount } from "./store.js";
@@ -743,7 +743,7 @@ export default {
         }
         return;
       }
-      // Ulangi sinkronisasi yang belum sukses; cooldown dan backoff 429 tetap dipatuhi di rolimons.js.
+      // Retry inventory with provider cooldown respected, then publish the newest saved snapshot when Discord is behind.
       try {
         const [state,lastUpdated]=await Promise.all([
           env.DB.prepare("SELECT value FROM settings WHERE key='limited_inventory_sync_status'").first(),
@@ -751,9 +751,20 @@ export default {
         ]);
         const lastSyncAt=Date.parse(lastUpdated?.value||"");
         const inventoryIsStale=!Number.isFinite(lastSyncAt)||Date.now()-lastSyncAt>=15*60*1000;
-        if(state?.value!=="success"||inventoryIsStale) await syncRobloxInventory(env);
+        if(state?.value!=="success"||inventoryIsStale) {
+          try { await syncRobloxInventory(env); }
+          catch(error) { console.warn("Roblox inventory retry pending:",error.message); }
+        }
+        const [freshUpdated,published,channel]=await Promise.all([
+          env.DB.prepare("SELECT value FROM settings WHERE key='limited_inventory_last_updated_at'").first(),
+          env.DB.prepare("SELECT value FROM settings WHERE key='limited_listing_last_published_at'").first(),
+          env.DB.prepare("SELECT value FROM settings WHERE key='limited_listing_channel_id'").first()
+        ]);
+        if(String(channel?.value||"").trim() && isLimitedListingStale(freshUpdated?.value,published?.value)) {
+          await publishLimitedListing(env);
+        }
       } catch(error) {
-        console.warn("Roblox inventory retry pending:",error.message);
+        console.warn("Roblox inventory retry or Discord listing publish pending:",error.message);
       }
       const payload = await buildDashboardEmbed(env);
       await upsertDashboard(env,payload);
