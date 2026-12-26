@@ -1,5 +1,4 @@
 const INVENTORY_API = "https://inventory.roblox.com/v1/users";
-const THUMBNAIL_API = "https://thumbnails.roblox.com/v1/assets";
 const PAGE_SIZE = 100;
 const MAX_PAGES = 100;
 const MAX_BACKOFF_MS = 60 * 60 * 1000;
@@ -38,13 +37,8 @@ export function normalizeRobloxCollectibles(payload) {
       item_id: assetId,
       name: String(row?.name || "Roblox Limited #" + assetId).slice(0, 100),
       stock: 0,
-      rap: null,
-      serial_numbers: []
     };
     current.stock += 1;
-    const rap = Number(row?.recentAveragePrice);
-    if (Number.isFinite(rap) && rap >= 0) current.rap = current.rap == null ? rap : Math.max(current.rap, rap);
-    if (serial && current.serial_numbers.length < 100) current.serial_numbers.push(serial);
     if (current.name.startsWith("Roblox Limited #") && row?.name) current.name = String(row.name).slice(0, 100);
     grouped.set(assetId, current);
   }
@@ -106,31 +100,6 @@ export async function fetchRobloxCollectibles(userId, apiKey = "", fetchImpl = f
   };
 }
 
-export async function fetchRobloxThumbnails(assetIds, fetchImpl = fetch) {
-  const result = {};
-  for (let i = 0; i < assetIds.length; i += 50) {
-    const chunk = assetIds.slice(i, i + 50);
-    const url = new URL(THUMBNAIL_API);
-    url.searchParams.set("assetIds", chunk.join(","));
-    url.searchParams.set("size", "420x420");
-    url.searchParams.set("format", "Png");
-    url.searchParams.set("isCircular", "false");
-    try {
-      const response = await fetchImpl(url.toString(), { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(12000) });
-      if (!response.ok) continue;
-      const payload = await response.json();
-      for (const row of payload?.data || []) {
-        const id = String(row?.targetId || "");
-        const image = String(row?.imageUrl || "");
-        if (/^\d+$/.test(id) && /^https:\/\//i.test(image)) result[id] = image;
-      }
-    } catch {
-      // Thumbnails are optional enrichment; inventory sync must still succeed.
-    }
-  }
-  return result;
-}
-
 async function getSetting(env, key, fallback = "") {
   const row = await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(key).first();
   return row?.value ?? fallback;
@@ -164,8 +133,6 @@ export async function syncRobloxInventory(env, { force = false } = {}) {
   const failures = Number(await getSetting(env, "limited_inventory_429_count", "0")) || 0;
   try {
     const inventory = await fetchRobloxCollectibles(userId, apiKey);
-    const ids = inventory.items.map(item => item.item_id);
-    const thumbnails = await fetchRobloxThumbnails(ids);
     const existing = await env.DB.prepare("SELECT item_id,stock,rap,value,thumbnail_url FROM limited_inventory_items").all();
     const existingById = new Map((existing.results || []).map(row => [String(row.item_id), row]));
     const payload = inventory.items.map(item => {
@@ -173,10 +140,10 @@ export async function syncRobloxInventory(env, { force = false } = {}) {
       return {
         item_id: item.item_id,
         name: item.name,
-        rap: item.rap == null ? Number(old.rap || 0) : item.rap,
-        value: Number(old.value || 0),
+        rap: 0,
+        value: 0,
         stock: item.stock,
-        thumbnail_url: thumbnails[item.item_id] || String(old.thumbnail_url || "")
+        thumbnail_url: ""
       };
     });
     const previousById = existingById;
@@ -191,7 +158,7 @@ export async function syncRobloxInventory(env, { force = false } = {}) {
       "COALESCE((SELECT collection_name FROM limited_inventory_items WHERE item_id=json_extract(j.value,'$.item_id')),'LIVE'),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP " +
       "FROM json_each(?) AS j WHERE true " +
       "ON CONFLICT(item_id) DO UPDATE SET name=excluded.name,rap=CASE WHEN excluded.rap>0 THEN excluded.rap ELSE limited_inventory_items.rap END," +
-      "stock=excluded.stock,thumbnail_url=CASE WHEN excluded.thumbnail_url<>'' THEN excluded.thumbnail_url ELSE limited_inventory_items.thumbnail_url END," +
+      "stock=excluded.stock,thumbnail_url=''," +
       "last_seen_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP"
     ).bind(jsonPayload);
     const stale = env.DB.prepare(
@@ -221,9 +188,6 @@ export async function syncRobloxInventory(env, { force = false } = {}) {
       item_count: payload.length,
       copy_count: inventory.copy_count,
       page_count: inventory.page_count,
-      thumbnail_count: Object.keys(thumbnails).length,
-      rap_source: "Roblox recentAveragePrice",
-      value_source: "Rolimons cache if previously available; otherwise unavailable",
       last_updated_at: timestamp
     };
   } catch (error) {
