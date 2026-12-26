@@ -33,6 +33,18 @@ export function calculateRateLimitBackoff(attempt, retryAfterMs=0) {
   return Math.max(Math.max(0,Number(retryAfterMs)||0),exponential);
 }
 
+async function resolveInventoryRetryAt(env,retryAt,lastRequest) {
+  // Recover legacy fixed one-hour cooldowns from the previous implementation.
+  if(retryAt>0 && lastRequest>0 && Math.abs((retryAt-lastRequest)-60*60*1000)<5000) {
+    const recoveredRetryAt=lastRequest+RATE_LIMIT_FALLBACK_MS;
+    if(recoveredRetryAt<retryAt) {
+      await setSetting(env,"rolimons_inventory_retry_at",recoveredRetryAt);
+      return recoveredRetryAt;
+    }
+  }
+  return retryAt;
+}
+
 async function fetchRolimonsJson(url) {
   const response=await fetch(url,{
     headers:{
@@ -170,18 +182,10 @@ export async function syncRolimonsInventory(env,{force=false}={}) {
   const lastUpdated=String(await setting(env,"rolimons_inventory_last_updated_at",""));
   const cachedAt=Date.parse(lastUpdated)||0;
   const cachedFresh=cachedAt>0 && Date.now()-cachedAt<INVENTORY_CACHE_TTL_MS;
-  let retryAt=Number(await setting(env,"rolimons_inventory_retry_at","0"))||0;
+  const storedRetryAt=Number(await setting(env,"rolimons_inventory_retry_at","0"))||0;
   const lastRequest=Number(await setting(env,"rolimons_inventory_last_request_at","0"))||0;
+  const retryAt=await resolveInventoryRetryAt(env,storedRetryAt,lastRequest);
   const rateLimitCount=Number(await setting(env,"rolimons_inventory_429_count","0"))||0;
-  // Recover old fixed one-hour cooldowns created by earlier versions. The new
-  // policy starts at five minutes and increases only if Rolimons returns 429 again.
-  if(retryAt>0 && lastRequest>0 && Math.abs((retryAt-lastRequest)-60*60*1000)<5000) {
-    const recoveredRetryAt=lastRequest+RATE_LIMIT_FALLBACK_MS;
-    if(recoveredRetryAt<retryAt) {
-      retryAt=recoveredRetryAt;
-      await setSetting(env,"rolimons_inventory_retry_at",retryAt);
-    }
-  }
   const cooldownUntil=lastRequest+REQUEST_COOLDOWN_MS;
   const waitUntil=Math.max(retryAt,cooldownUntil);
 
@@ -274,12 +278,13 @@ export async function listLimitedInventory(env) {
     setting(env,"rolimons_inventory_retry_at","0"),
     setting(env,"rolimons_inventory_last_request_at","0")
   ]);
+  const effectiveRetryAt=await resolveInventoryRetryAt(env,Number(retryAt)||0,Number(lastRequest)||0);
   return {
     items:items.results||[],
     last_updated_at:last,
     status,
     user_id:userId,
-    retry_at:Number(retryAt)||0,
+    retry_at:effectiveRetryAt,
     last_request_at:Number(lastRequest)||0,
     logs:logs.results||[]
   };
