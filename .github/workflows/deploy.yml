@@ -35,3 +35,19 @@ jobs:
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+      - name: Smoke test deployed Control Panel
+        run: |
+          node --input-type=module <<'NODE'
+          const base = "https://roblox-store-cloud-system.mohmuzaki16.workers.dev";
+          const healthResponse = await fetch(base + "/health", { cache: "no-store" });
+          if (!healthResponse.ok) throw new Error("Worker health check failed: HTTP " + healthResponse.status);
+          const health = await healthResponse.json();
+          if (!health.ok) throw new Error("Worker health response is not healthy");
+          const pageResponse = await fetch(base + "/", { cache: "no-store" });
+          if (!pageResponse.ok) throw new Error("Control Panel failed to load: HTTP " + pageResponse.status);
+          const html = await pageResponse.text();
+          for (const marker of ["Roblox Open Cloud", "Update Now", "limitedInventoryList"]) {
+            if (!html.includes(marker)) throw new Error("Control Panel deployment is missing marker: " + marker);
+          }
+          console.log("Worker health and Roblox Limited Inventory Control Panel smoke tests passed.");
+          NODE
