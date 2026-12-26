@@ -133,7 +133,35 @@ function renderLimitedInventory(data){
  }else{
   $("rolimonsSyncStatus").textContent="Belum ada sinkronisasi inventory yang berhasil.";
  }
+ renderRolimonsTracking(data);
  $("limitedInventoryList").innerHTML=items.map(item=>'<article class="inventory-item"><div class="inventory-thumb">'+(item.thumbnail_url?'<img loading="lazy" src="'+esc(item.thumbnail_url)+'" alt="'+esc(item.name)+'">':'<div class="inventory-placeholder">▧</div>')+'</div><div class="inventory-info"><div class="inventory-name">'+esc(item.name)+'</div><div class="inventory-meta">Item ID '+esc(item.item_id)+' · Stock: <b>'+Number(item.stock||0)+'</b></div><div class="inventory-meta">RAP: '+Number(item.rap||0).toLocaleString("id-ID")+' · Value: '+Number(item.value||0).toLocaleString("id-ID")+'</div><div class="inventory-edit"><label class="label" for="limited_price_'+item.item_id+'">Harga jual (Rp)</label><input id="limited_price_'+item.item_id+'" type="number" min="0" step="1" value="'+Number(item.price_idr||0)+'" placeholder="Harga jual"><label class="label" for="limited_collection_'+item.item_id+'">Collection</label><select id="limited_collection_'+item.item_id+'"><option value="LIVE" '+(item.collection_name==="LIVE"?"selected":"")+'>Live Collection</option><option value="OTHER" '+(item.collection_name==="OTHER"?"selected":"")+'>Other Collection</option></select><button class="secondary" onclick="saveLimitedItem(\''+item.item_id+'\')">Simpan Harga</button></div></div></article>').join("")||'<div class="empty-state">Inventory belum tersedia. Tekan Update Now untuk mengambil data dari Rolimons.</div>';
+}
+let rolimonsTrackingPoll=null;
+let rolimonsTrackingCountdown=null;
+function renderRolimonsTracking(data){
+ const el=$("rolimonsSyncStatus");if(!el)return;
+ const base=el.textContent||"";
+ const lastAttempt=Number(data?.last_request_at||0);
+ const retryAt=Number(data?.retry_at||0);
+ const cooldownUntil=Math.max(retryAt,lastAttempt?lastAttempt+15*60*1000:0);
+ const latest=Array.isArray(data?.logs)?data.logs[0]:null;
+ const jakarta=value=>new Intl.DateTimeFormat("id-ID",{timeZone:"Asia/Jakarta",dateStyle:"short",timeStyle:"medium"}).format(new Date(value))+" WIB";
+ const attemptText=lastAttempt?jakarta(lastAttempt):"Belum ada request";
+ const logText=latest?(latest.status==="success"?"Berhasil":latest.status==="failed"?"Gagal":"Status "+latest.status)+" · "+String(latest.created_at||"")+(latest.error_message?" · "+String(latest.error_message):""):"Belum ada log percobaan";
+ const paint=()=>{
+  const remaining=cooldownUntil-Date.now();
+  let stateText="";
+  if(remaining>0){const seconds=Math.ceil(remaining/1000),minutes=Math.floor(seconds/60),rest=seconds%60;stateText="Cooldown aktif · "+String(minutes).padStart(2,"0")+":"+String(rest).padStart(2,"0")+" tersisa · dapat dicoba setelah "+jakarta(cooldownUntil)+".";}
+  else if(lastAttempt&&latest?.status==="failed")stateText="Cooldown selesai. Siap dicoba kembali dengan Update Now.";
+  else if(lastAttempt)stateText="Jeda minimum selesai.";
+  el.textContent=base+"\nTracking: Request terakhir "+attemptText+". Log terbaru: "+logText+". "+stateText;
+  el.style.whiteSpace="pre-line";
+  if(remaining<=0&&rolimonsTrackingCountdown){clearInterval(rolimonsTrackingCountdown);rolimonsTrackingCountdown=null;}
+ };
+ if(rolimonsTrackingCountdown)clearInterval(rolimonsTrackingCountdown);
+ paint();
+ if(cooldownUntil>Date.now())rolimonsTrackingCountdown=setInterval(paint,1000);
+ if(!rolimonsTrackingPoll){rolimonsTrackingPoll=setInterval(async()=>{if(document.hidden)return;try{const fresh=await api("/api/limited-inventory");state.rolimonsInventory=fresh;renderLimitedInventory(fresh);}catch(error){}},30000);}
 }
 function renderManualProducts(products){
  const items=(products||[]).filter(item=>Number(item.active)!==0);$("manualProductCount").textContent=items.length+" produk";
