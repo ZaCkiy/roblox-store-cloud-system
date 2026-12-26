@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildLimitedListingComponents, verifyLimitedListingComponents, publishLimitedListing } from "../src/rolimons.js";
+import { buildLimitedListingComponents, verifyLimitedListingComponents, publishLimitedListing, saveLimitedItem } from "../src/rolimons.js";
 
 test("Discord listing keeps the requested Components V2 structure and header", () => {
   const items = Array.from({ length: 13 }, (_, index) => ({
@@ -130,6 +130,8 @@ test("publishing reads price and collection from D1 and preserves both in Discor
     const result = await publishLimitedListing({ DB: db, DISCORD_BOT_TOKEN: "test-token" });
     assert.equal(result.ok, true);
     assert.equal(result.item_count, 2);
+    assert.equal(result.live_item_count, 1);
+    assert.equal(result.other_item_count, 1);
     assert.ok(queries.some(sql => /SELECT item_id,name,stock,price_idr,collection_name FROM limited_inventory_items/.test(sql)));
     const live = sentPayload.components[2].components[0].content;
     const other = sentPayload.components[2].components[2].content;
@@ -139,4 +141,30 @@ test("publishing reads price and collection from D1 and preserves both in Discor
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+test("saving a Limited item verifies persisted price and collection before publishing", async () => {
+  const row = { item_id: "202", price_idr: 2650000, collection_name: "OTHER" };
+  const db = {
+    prepare(sql) {
+      let args = [];
+      const statement = {
+        bind(...values) { args = values; return statement; },
+        async run() {
+          assert.match(sql, /UPDATE limited_inventory_items SET price_idr=\?,collection_name=\?/);
+          row.price_idr = args[0];
+          row.collection_name = args[1];
+          return { meta: { changes: 1 } };
+        },
+        async first() {
+          assert.match(sql, /SELECT price_idr,collection_name FROM limited_inventory_items/);
+          return { price_idr: row.price_idr, collection_name: row.collection_name };
+        }
+      };
+      return statement;
+    }
+  };
+  const result = await saveLimitedItem({ DB: db }, { item_id: "202", price_idr: 2650000, collection_name: "OTHER" });
+  assert.deepEqual(result, { ok: true, item_id: "202", price_idr: 2650000, collection_name: "OTHER" });
 });

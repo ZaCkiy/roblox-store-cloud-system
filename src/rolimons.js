@@ -306,7 +306,11 @@ export async function saveLimitedItem(env,body) {
   }
   const result=await env.DB.prepare("UPDATE limited_inventory_items SET price_idr=?,collection_name=?,updated_at=CURRENT_TIMESTAMP WHERE item_id=?").bind(price,collection,itemId).run();
   if(!Number(result.meta?.changes||0)) throw new Error("Item inventory tidak ditemukan. Jalankan Update Now terlebih dahulu.");
-  return {ok:true};
+  const saved=await env.DB.prepare("SELECT price_idr,collection_name FROM limited_inventory_items WHERE item_id=?").bind(itemId).first();
+  if(!saved || Number(saved.price_idr)!==price || String(saved.collection_name||"").toUpperCase()!==collection) {
+    throw new Error("Verifikasi penyimpanan harga/collection gagal. Data belum boleh dipublikasikan.");
+  }
+  return {ok:true,item_id:itemId,price_idr:price,collection_name:collection};
 }
 
 export function extractDiscordComponentText(components) {
@@ -452,6 +456,8 @@ export async function publishLimitedListing(env) {
   ]);
   return {
     ok: true, message_id: message.id, channel_id: channel, last_updated_at: timestamp,
-    item_count: items.length, copy_count: items.reduce((sum, item) => sum + Number(item.stock || 0), 0)
+    item_count: items.length, copy_count: items.reduce((sum, item) => sum + Number(item.stock || 0), 0),
+    live_item_count: items.filter(item => String(item.collection_name || "LIVE").toUpperCase() === "LIVE").length,
+    other_item_count: items.filter(item => String(item.collection_name || "LIVE").toUpperCase() === "OTHER").length
   };
 }
