@@ -97,10 +97,10 @@ test("exponential backoff respects Retry-After and caps at one hour", () => {
 test("reports Roblox request cooldown with a precise remaining countdown", () => {
   const now = 100000;
   assert.deepEqual(getRobloxCooldown(95000, 0, now), {
-    status: "cooldown", cooldown_until: 110000, remaining_ms: 10000
+    cooldown_status: "cooldown", cooldown_until: 110000, remaining_ms: 10000
   });
   assert.deepEqual(getRobloxCooldown(95000, 130000, now), {
-    status: "rate_limited", cooldown_until: 130000, remaining_ms: 30000
+    cooldown_status: "rate_limited", cooldown_until: 130000, remaining_ms: 30000
   });
   assert.equal(getRobloxCooldown(0, 0, now).status, "ready");
 });
