@@ -345,9 +345,9 @@ export function buildLimitedListingComponents(items, timestamp = "", ticketChann
   const liveItems = activeItems.filter(item => String(item.collection_name || "LIVE").toUpperCase() === "LIVE");
   const otherItems = activeItems.filter(item => String(item.collection_name || "LIVE").toUpperCase() === "OTHER");
   const collectionText = (title, collectionItems) => {
-    if (!collectionItems.length) return "**" + title + "**\\nBelum ada item.";
+    if (!collectionItems.length) return "**" + title + "**\nBelum ada item.";
     const rows = collectionItems.map(item => ({
-      name: String(item.name || "Roblox Limited #" + item.item_id).replace(/[\\r\\n]/g, " ").slice(0, 36),
+      name: String(item.name || "Roblox Limited #" + item.item_id).replace(/[\r\n]/g, " ").slice(0, 36),
       stock: String(Math.max(0, Number(item.stock) || 0)),
       price: formatPrice(item.price_idr)
     }));
@@ -360,8 +360,8 @@ export function buildLimitedListingComponents(items, timestamp = "", ticketChann
       line("Nama Item", "Stok", "Harga"),
       "-".repeat(nameWidth) + "  " + "-".repeat(stockWidth) + "  " + "-".repeat(priceWidth),
       ...rows.map(row => line(row.name, row.stock, row.price))
-    ].join("\\n");
-    return "**" + title + "**\\n\`\`\`\\n" + table + "\\n\`\`\`";
+    ].join("\n");
+    return "**" + title + "**\n\`\`\`\n" + table + "\n\`\`\`";
   };
   const safeTicketChannel = /^\d{15,22}$/.test(String(ticketChannelId))
     ? String(ticketChannelId)
