@@ -321,6 +321,22 @@ export function extractDiscordComponentText(components) {
   return text.join("\n");
 }
 
+export function verifyLimitedListingComponents(expectedComponents, actualComponents) {
+  const expected = [];
+  const actual = [];
+  const collect = (nodes, target) => {
+    for (const node of nodes || []) {
+      if (typeof node?.content === "string") target.push(node.content);
+      if (Array.isArray(node?.components)) collect(node.components, target);
+    }
+  };
+  collect(expectedComponents, expected);
+  collect(actualComponents, actual);
+  const matches = expected.length === actual.length &&
+    expected.every((content, index) => content === actual[index]);
+  return { ok: matches, expected_component_count: expected.length, actual_component_count: actual.length };
+}
+
 export function isLimitedListingStale(lastUpdatedAt, lastPublishedAt) {
   const lastUpdated = Date.parse(lastUpdatedAt || "") || 0;
   const lastPublished = Date.parse(lastPublishedAt || "") || 0;
@@ -347,7 +363,7 @@ export function buildLimitedListingComponents(items, timestamp = "", ticketChann
   const collectionText = (title, collectionItems) => {
     if (!collectionItems.length) return "**" + title + "**\nBelum ada item.";
     const rows = collectionItems.map(item => ({
-      name: String(item.name || "Roblox Limited #" + item.item_id).replace(/[\r\n]/g, " ").slice(0, 36),
+      name: String(item.name || "Roblox Limited #" + item.item_id).replace(/[\r\n]/g, " "),
       stock: String(Math.max(0, Number(item.stock) || 0)),
       price: formatPrice(item.price_idr)
     }));
@@ -421,15 +437,11 @@ export async function publishLimitedListing(env) {
   });
   if (!message?.id) throw new Error("Discord tidak mengembalikan Message ID setelah menerima listing.");
   const verifiedMessage = await discordApi("/channels/" + channel + "/messages/" + message.id, env.DISCORD_BOT_TOKEN);
-  const verifiedText = extractDiscordComponentText(verifiedMessage.components || []);
-  const missing = items.filter(item => {
-    const name = String(item.name || "Roblox Limited #" + item.item_id).replace(/[\r\n]/g, " ").slice(0, 100);
-    const stock = "Stok: " + Math.max(0, Number(item.stock) || 0);
-    return !verifiedText.includes(name) || !verifiedText.includes(stock);
-  });
-  if (missing.length) {
-    throw new Error("Discord menerima Message ID tetapi verifikasi nama/stok belum cocok untuk " +
-      missing.length + " item. Listing belum ditandai berhasil agar bisa dicoba ulang.");
+  const verification = verifyLimitedListingComponents(components, verifiedMessage.components || []);
+  if (!verification.ok) {
+    throw new Error("Discord menerima Message ID tetapi isi listing hasil baca ulang tidak identik dengan data yang dikirim (" +
+      items.length + " item diperiksa, " + verification.actual_component_count + "/" +
+      verification.expected_component_count + " komponen terbaca). Listing belum ditandai berhasil agar bisa dicoba ulang.");
   }
   const now = new Date().toISOString();
   await Promise.all([

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildLimitedListingComponents } from "../src/rolimons.js";
+import { buildLimitedListingComponents, verifyLimitedListingComponents } from "../src/rolimons.js";
 
 test("Discord listing keeps the requested Components V2 structure and header", () => {
   const items = Array.from({ length: 13 }, (_, index) => ({
@@ -59,4 +59,25 @@ test("Discord listing uses safe fallback ticket channel when configuration is in
   const components = buildLimitedListingComponents([], "", "invalid");
   assert.equal(components[4].content, "OrderHere <#1585622348642394185>");
   assert.match(components[1].content, /Last Updated: Belum tersedia \(Realtime\)/);
+});
+
+
+test("read-back verification requires exact component text, including names, stock and prices", () => {
+  const items = [
+    { item_id: "1", name: "A Limited Item With A Name Longer Than Thirty Six Characters", stock: 3, price_idr: 125000, collection_name: "LIVE" },
+    { item_id: "2", name: "Other Item", stock: 7, price_idr: 2650000, collection_name: "OTHER" }
+  ];
+  const expected = buildLimitedListingComponents(items, "2026-12-27T00:08:33.000Z");
+  const clone = value => JSON.parse(JSON.stringify(value));
+  assert.equal(verifyLimitedListingComponents(expected, clone(expected)).ok, true);
+
+  const wrongStock = clone(expected);
+  wrongStock[2].components[0].content = wrongStock[2].components[0].content.replace("  3  ", "  2  ");
+  assert.equal(verifyLimitedListingComponents(expected, wrongStock).ok, false);
+
+  const wrongPrice = clone(expected);
+  wrongPrice[2].components[2].content = wrongPrice[2].components[2].content.replace("Rp. 2.650.000", "Rp. 2.560.000");
+  assert.equal(verifyLimitedListingComponents(expected, wrongPrice).ok, false);
+
+  assert.ok(expected[2].components[0].content.includes(items[0].name));
 });
