@@ -2,7 +2,12 @@ import { discordApi } from "./discord.js";
 
 const ROLIMONS_BASE = "https://api.rolimons.com";
 const CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
-const REQUEST_COOLDOWN_MS = 60 * 1000;
+// Manual refreshes and scheduled jobs must respect Rolimons' anonymous API limits.
+const REQUEST_COOLDOWN_MS = 15 * 60 * 1000;
+const RATE_LIMIT_FALLBACK_MS = 60 * 60 * 1000;
+const INVENTORY_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const CATALOG_CACHE_TTL_MS = 24 * 60 * 60 * 1000;
+const DEFAULT_RETRY_MS = 5 * 60 * 1000;
 
 async function setting(env,key,fallback="") {
   const row=await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(key).first();
@@ -11,6 +16,14 @@ async function setting(env,key,fallback="") {
 
 async function setSetting(env,key,value) {
   await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(key,String(value)).run();
+}
+
+function parseRetryAfter(value) {
+  if(!value) return 0;
+  const seconds=Number(value);
+  if(Number.isFinite(seconds)&&seconds>0) return Math.ceil(seconds*1000);
+  const date=Date.parse(value);
+  return Number.isFinite(date)?Math.max(0,date-Date.now()):0;
 }
 
 async function fetchRolimonsJson(url) {
@@ -23,8 +36,11 @@ async function fetchRolimonsJson(url) {
   });
   const body=await response.text();
   if(!response.ok) {
-    const error=new Error("Rolimons returned HTTP "+response.status);
+    const error=new Error(response.status===429
+      ? "Rolimons membatasi permintaan (HTTP 429). Data terakhir tetap digunakan. Coba lagi setelah jeda."
+      : "Rolimons returned HTTP "+response.status);
     error.status=response.status;
+    error.retryAfterMs=parseRetryAfter(response.headers.get("Retry-After"))|| (response.status===429?RATE_LIMIT_FALLBACK_MS:0);
     error.detail=body.slice(0,300);
     throw error;
   }
@@ -56,26 +72,55 @@ export function normalizeThumbnails(payload) {
 
 async function refreshCatalog(env,force=false) {
   const last=Number(await setting(env,"rolimons_catalog_last_updated_at","0"))||0;
-  if(!force && Date.now()-last<CATALOG_TTL_MS) return {refreshed:false};
+  const retryAt=Number(await setting(env,"rolimons_catalog_retry_at","0"))||0;
+  if(!force && (Date.now()-last<CATALOG_CACHE_TTL_MS || Date.now()<retryAt)) {
+    return {refreshed:false,cached:true};
+  }
   let details;
   try {
-    try { details=await fetchRolimonsJson(ROLIMONS_BASE+"/items/v2/itemdetails"); }
-    catch(firstError) {
-      if(firstError.status!==404) throw firstError;
-      details=await fetchRolimonsJson("https://www.rolimons.com/itemapi/itemdetails");
-    }
+    details=await fetchRolimonsJson(ROLIMONS_BASE+"/items/v2/itemdetails");
   } catch(error) {
-    // Item details are useful enrichment, but an unavailable catalog must not
-    // cause a valid playerassets snapshot to be discarded.
-    console.warn("Rolimons item catalog refresh skipped:",error.message);
-    return {refreshed:false,error:error.message};
+    // Do not try another hostname after 429; that would amplify the limit.
+    if(error.status===429) {
+      await setSetting(env,"rolimons_catalog_retry_at",Date.now()+Math.max(error.retryAfterMs||0,DEFAULT_RETRY_MS));
+      console.warn("Rolimons catalog rate limited; previous catalog cache retained.");
+      return {refreshed:false,cached:true,rate_limited:true};
+    }
+    if(error.status===404) {
+      try { details=await fetchRolimonsJson("https://www.rolimons.com/itemapi/itemdetails"); }
+      catch(fallbackError) {
+        if(fallbackError.status===429) {
+          await setSetting(env,"rolimons_catalog_retry_at",Date.now()+Math.max(fallbackError.retryAfterMs||0,DEFAULT_RETRY_MS));
+          console.warn("Rolimons fallback catalog rate limited; previous cache retained.");
+          return {refreshed:false,cached:true,rate_limited:true};
+        }
+        console.warn("Rolimons item catalog refresh skipped:",fallbackError.message);
+        return {refreshed:false,cached:true,error:fallbackError.message};
+      }
+    } else {
+      console.warn("Rolimons item catalog refresh skipped:",error.message);
+      return {refreshed:false,cached:true,error:error.message};
+    }
   }
 
+  // Thumbnails are an optional enrichment. Keep the last known URLs on 429.
   let thumbs={};
-  try { thumbs=normalizeThumbnails(await fetchRolimonsJson(ROLIMONS_BASE+"/itemthumbs/v2/thumbssm")); }
-  catch {
-    try { thumbs=normalizeThumbnails(await fetchRolimonsJson(ROLIMONS_BASE+"/itemthumbs/v1/thumbssm")); }
-    catch(error){ console.warn("Rolimons thumbnails refresh skipped:",error.message); }
+  try {
+    thumbs=normalizeThumbnails(await fetchRolimonsJson(ROLIMONS_BASE+"/itemthumbs/v2/thumbssm"));
+  } catch(error) {
+    if(error.status===429) {
+      await setSetting(env,"rolimons_catalog_retry_at",Date.now()+Math.max(error.retryAfterMs||0,DEFAULT_RETRY_MS));
+      console.warn("Rolimons thumbnail catalog rate limited; previous thumbnails retained.");
+    } else {
+      try {
+        thumbs=normalizeThumbnails(await fetchRolimonsJson(ROLIMONS_BASE+"/itemthumbs/v1/thumbssm"));
+      } catch(fallbackError) {
+        if(fallbackError.status===429) {
+          await setSetting(env,"rolimons_catalog_retry_at",Date.now()+Math.max(fallbackError.retryAfterMs||0,DEFAULT_RETRY_MS));
+          console.warn("Rolimons thumbnail fallback rate limited; previous thumbnails retained.");
+        }
+      }
+    }
   }
 
   const items=normalizeItemDetails(details);
@@ -89,6 +134,7 @@ async function refreshCatalog(env,force=false) {
     if(batch.length) await env.DB.batch(batch);
   }
   await setSetting(env,"rolimons_catalog_last_updated_at",Date.now());
+  await setSetting(env,"rolimons_catalog_retry_at","0");
   return {refreshed:true,count:items.length};
 }
 
@@ -113,20 +159,36 @@ export function normalizePlayerInventory(payload) {
 export async function syncRolimonsInventory(env,{force=false}={}) {
   const userId=String(await setting(env,"rolimons_user_id","3181935827")).trim();
   if(!/^\d{1,20}$/.test(userId)) throw new Error("Rolimons User ID tidak valid.");
-  const lastRequest=Number(await setting(env,"rolimons_inventory_last_request_at","0"))||0;
-  if(!force && Date.now()-lastRequest<REQUEST_COOLDOWN_MS) {
-    const lastUpdated=await setting(env,"rolimons_inventory_last_updated_at","");
-    return {ok:true,cached:true,cooldown:true,last_updated_at:lastUpdated};
-  }
-  await setSetting(env,"rolimons_inventory_last_request_at",Date.now());
 
+  const lastUpdated=String(await setting(env,"rolimons_inventory_last_updated_at",""));
+  const cachedAt=Date.parse(lastUpdated)||0;
+  const cachedFresh=cachedAt>0 && Date.now()-cachedAt<INVENTORY_CACHE_TTL_MS;
+  const retryAt=Number(await setting(env,"rolimons_inventory_retry_at","0"))||0;
+  const lastRequest=Number(await setting(env,"rolimons_inventory_last_request_at","0"))||0;
+  const cooldownUntil=lastRequest+REQUEST_COOLDOWN_MS;
+  const waitUntil=Math.max(retryAt,cooldownUntil);
+
+  if(!force && waitUntil>Date.now()) {
+    if(cachedFresh) return {ok:true,cached:true,rate_limited:retryAt>Date.now(),last_updated_at:lastUpdated};
+    throw new Error("Sinkronisasi Rolimons sedang cooldown. Data terakhir tersimpan; coba lagi setelah "+new Date(waitUntil).toISOString()+".");
+  }
+  if(force && waitUntil>Date.now() && !cachedFresh) {
+    throw new Error("Rolimons sedang cooldown untuk menghindari HTTP 429. Data terakhir dipertahankan. Coba lagi setelah "+new Date(waitUntil).toISOString()+".");
+  }
+  if(force && waitUntil>Date.now() && cachedFresh) {
+    return {ok:true,cached:true,rate_limited:retryAt>Date.now(),last_updated_at:lastUpdated};
+  }
+
+  await setSetting(env,"rolimons_inventory_last_request_at",Date.now());
   try {
-    const [player,assets] = await Promise.all([
-      fetchRolimonsJson("https://www.rolimons.com/playerapi/player/"+userId).catch(()=>null),
-      fetchRolimonsJson(ROLIMONS_BASE+"/players/v1/playerassets/"+userId)
-    ]);
-    if(player?.privacy_enabled===true) throw new Error("Inventory Rolimons bersifat private. Tidak ada stok yang diubah.");
+    const assets=await fetchRolimonsJson(ROLIMONS_BASE+"/players/v1/playerassets/"+userId);
     const owned=normalizePlayerInventory(assets);
+    if(!owned.length) {
+      // Empty inventories are suspicious for a store account; require explicit
+      // confirmation from the provider rather than clearing all existing stock.
+      const hasExisting=Number((await env.DB.prepare("SELECT COUNT(*) AS total FROM limited_inventory_items WHERE stock>0").first())?.total||0)>0;
+      if(hasExisting) throw new Error("Rolimons returned an empty inventory while previous stock exists. No stock was changed.");
+    }
 
     const catalog=await refreshCatalog(env,false);
     const ids=owned.map(x=>x.item_id);
@@ -154,12 +216,10 @@ export async function syncRolimonsInventory(env,{force=false}={}) {
         "INSERT INTO limited_inventory_items(item_id,name,acronym,rap,value,stock,price_idr,thumbnail_url,collection_name,last_seen_at,updated_at) VALUES(?,?,?,?,?,?,0,?,'LIVE',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(item_id) DO UPDATE SET name=excluded.name,acronym=excluded.acronym,rap=excluded.rap,value=excluded.value,stock=excluded.stock,thumbnail_url=CASE WHEN excluded.thumbnail_url<>'' THEN excluded.thumbnail_url ELSE limited_inventory_items.thumbnail_url END,last_seen_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP"
       ).bind(item.item_id,name,acronym,rap,value,item.stock,thumbnail));
     }
-    if(stmts.length) {
-      for(let i=0;i<stmts.length;i+=80) await env.DB.batch(stmts.slice(i,i+80));
-    }
+    if(stmts.length) for(let i=0;i<stmts.length;i+=80) await env.DB.batch(stmts.slice(i,i+80));
+
     const currentIds=new Set(ids);
-    const allExisting=existingRows.results||[];
-    const stale=allExisting.map(x=>String(x.item_id)).filter(id=>!currentIds.has(id));
+    const stale=(existingRows.results||[]).map(x=>String(x.item_id)).filter(id=>!currentIds.has(id));
     for(let i=0;i<stale.length;i+=80) {
       const chunk=stale.slice(i,i+80), placeholders=chunk.map(()=>"?").join(",");
       await env.DB.prepare("UPDATE limited_inventory_items SET stock=0,updated_at=CURRENT_TIMESTAMP WHERE item_id IN ("+placeholders+")").bind(...chunk).run();
@@ -170,10 +230,14 @@ export async function syncRolimonsInventory(env,{force=false}={}) {
     const log=await env.DB.prepare("INSERT INTO limited_inventory_sync_logs(source,status,item_count,changed_count,error_message) VALUES('rolimons','success',?,?,?)").bind(owned.length,Math.abs(owned.length-previousCount),"").run();
     await setSetting(env,"rolimons_inventory_last_updated_at",timestamp);
     await setSetting(env,"rolimons_inventory_sync_status","success");
+    await setSetting(env,"rolimons_inventory_retry_at","0");
     return {ok:true,cached:false,user_id:userId,item_count:owned.length,catalog_refreshed:catalog.refreshed,last_updated_at:timestamp,log_id:log.meta?.last_row_id||null};
   } catch(error) {
+    const retry=error.status===429?Math.max(error.retryAfterMs||0,RATE_LIMIT_FALLBACK_MS):0;
+    if(retry) await setSetting(env,"rolimons_inventory_retry_at",Date.now()+retry);
     await env.DB.prepare("INSERT INTO limited_inventory_sync_logs(source,status,item_count,changed_count,error_message) VALUES('rolimons','failed',0,0,?)").bind(String(error.message||error).slice(0,500)).run().catch(()=>{});
-    await setSetting(env,"rolimons_inventory_sync_status","failed");
+    await setSetting(env,"rolimons_inventory_sync_status",error.status===429?"rate_limited":"failed");
+    if(error.status===429 && cachedFresh) return {ok:true,cached:true,rate_limited:true,last_updated_at:lastUpdated,error:"Rolimons membatasi request. Stok dan thumbnail terakhir dipertahankan."};
     throw error;
   }
 }
