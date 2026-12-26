@@ -411,7 +411,7 @@ export async function publishLimitedListing(env) {
   if (!/^\d{15,22}$/.test(channel)) throw new Error("Limited Listing Channel ID belum dikonfigurasi di Beranda.");
   if (!env.DISCORD_BOT_TOKEN) throw new Error("DISCORD_BOT_TOKEN belum dikonfigurasi.");
   const [rows, timestamp] = await Promise.all([
-    env.DB.prepare("SELECT item_id,name,stock FROM limited_inventory_items WHERE stock>0 ORDER BY name COLLATE NOCASE").all(),
+    env.DB.prepare("SELECT item_id,name,stock,price_idr,collection_name FROM limited_inventory_items WHERE stock>0 ORDER BY name COLLATE NOCASE").all(),
     setting(env, "limited_inventory_last_updated_at", await setting(env, "rolimons_inventory_last_updated_at", ""))
   ]);
   const items = rows.results || [];
