@@ -96,11 +96,16 @@ async function adminApi(request, env, url) {
   if ((url.pathname === "/api/rolimons/sync" || url.pathname === "/api/limited-inventory/sync") && request.method === "POST") {
     try {
       const sync=await syncRobloxInventory(env,{force:true});
-      const listing=await publishLimitedListing(env);
-      return json({ok:true,sync,listing});
+      const channel=await env.DB.prepare("SELECT value FROM settings WHERE key='limited_listing_channel_id'").first();
+      let listing=null,listing_error="";
+      if(String(channel?.value||"").trim()) {
+        try { listing=await publishLimitedListing(env); }
+        catch(error) { listing_error=String(error.message||error); console.error("Limited listing publish after inventory sync failed:",error); }
+      }
+      return json({ok:true,sync,listing,listing_error});
     } catch(error) {
       console.error("Roblox Open Cloud inventory sync failed:",error);
-      return json({error:error.message||"Sinkronisasi Rolimons gagal. Stok sebelumnya tetap disimpan."},502);
+      return json({error:error.message||"Sinkronisasi Roblox Inventory gagal. Stok sebelumnya tetap disimpan."},502);
     }
   }
   if (url.pathname === "/api/bot-chat/search" && request.method === "POST") {
