@@ -2,6 +2,7 @@
 PRAGMA foreign_keys = ON;
 
 DELETE FROM storefront_tickets;
+DELETE FROM purchase_orders;
 DELETE FROM ticket_form_drafts;
 DELETE FROM payment_methods;
 
