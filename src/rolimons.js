@@ -309,71 +309,87 @@ export async function saveLimitedItem(env,body) {
   return {ok:true};
 }
 
-export async function publishLimitedListing(env) {
-  const channel=String(await setting(env,"limited_listing_channel_id","")).trim();
-  if(!/^\d{15,22}$/.test(channel)) throw new Error("Limited Listing Channel ID belum dikonfigurasi di Beranda.");
-  if(!env.DISCORD_BOT_TOKEN) throw new Error("DISCORD_BOT_TOKEN belum dikonfigurasi.");
-  const channelForOrders=String(await setting(env,"ticket_channel_id","")).trim();
-  const publicOrigin=String(env.STORE_PUBLIC_ORIGIN||"https://roblox-store-cloud-system.mohmuzaki16.workers.dev").replace(/\/+$/, "");
-  const [live,other]=await Promise.all([
-    env.DB.prepare("SELECT item_id,name,stock,price_idr,rap,value,thumbnail_url FROM limited_inventory_items WHERE stock>0 AND collection_name='LIVE' AND price_idr>0 ORDER BY name COLLATE NOCASE LIMIT 5").all(),
-    env.DB.prepare("SELECT id,name,stock,price_idr,icon_data FROM products WHERE active=1 AND stock>0 ORDER BY name COLLATE NOCASE LIMIT 5").all()
-  ]);
-  const timestamp=await setting(env,"limited_inventory_last_updated_at",await setting(env,"rolimons_inventory_last_updated_at",""));
-  const formatted=timestamp
-    ? (()=>{const p=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Jakarta",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(timestamp));const v=Object.fromEntries(p.map(x=>[x.type,x.value]));return v.day+"/"+v.month+"/"+v.year+"-"+v.hour+":"+v.minute})()
+export function buildLimitedListingComponents(items, timestamp = "") {
+  const formatted = timestamp
+    ? (() => {
+        const parts = new Intl.DateTimeFormat("en-GB", {
+          timeZone: "Asia/Jakarta", day: "2-digit", month: "2-digit", year: "numeric",
+          hour: "2-digit", minute: "2-digit", hourCycle: "h23"
+        }).formatToParts(new Date(timestamp));
+        const values = Object.fromEntries(parts.map(part => [part.type, part.value]));
+        return values.day + "/" + values.month + "/" + values.year + " " + values.hour + ":" + values.minute;
+      })()
     : "Belum ada sinkronisasi";
-  const components=[
-    {type:10,content:"### 👑 FS STORE — PRICELIST ITEM LIMITED"},
-    {type:10,content:"↳ Harga di bawah dapat berubah sewaktu-waktu sesuai value marketplace\n↳ Harga di bawah telah disesuaikan untuk harga market sekarang\n↳ Jam Operasional: 15.00 – 22.00 WIB\n\n**Last Updated: "+formatted+" (Realtime)**"}
+  const components = [
+    { type: 10, content: "### 👑 DC STORE | ROBLOX LIMITED INVENTORY" },
+    { type: 10, content: "Data inventory dari Roblox. Nama item dan stok diperbarui otomatis.\nLast Updated: **" + formatted + " WIB**" }
   ];
-  const addCollection=(title,rows,kind)=>{
-    const items=rows.results||[];
-    const children=[{type:10,content:"**"+title+"**"}];
-    for(const item of items) {
-      const name=String(item.name||"Item").replace(/[\r\n]/g," ").slice(0,100);
-      const section={
-        type:9,
-        components:[{type:10,content:name+" ➜ "+new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:0}).format(Number(item.price_idr||0))+" ➜ **Stok: "+Number(item.stock||0)+"**"}]
-      };
-      const thumb=kind==="manual"
-        ? (item.icon_data?publicOrigin+"/media/products/"+item.id:"")
-        : String(item.thumbnail_url||"");
-      if(thumb.startsWith("https://")) section.accessory={type:11,media:{url:thumb}};
-      children.push(section);
-    }
-    if(items.length) {
-      children.push({type:1,components:items.map(item=>({type:2,style:1,label:"Order",custom_id:"limited_order:"+kind+":"+(kind==="manual"?item.id:item.item_id)}))});
-    } else children.push({type:10,content:"Belum ada produk dengan harga dan stok tersedia."});
-    return {type:17,accent_color:15548997,components:children};
-  };
-  components.push(addCollection("LIVE COLLECTION",live,"inventory"));
-  components.push({type:14,spacing:1});
-  components.push(addCollection("OTHER COLLECTION",other,"manual"));
-  components.push({type:14,spacing:1});
-  components.push({type:10,content:channelForOrders?"OrderHere ⁠<#"+channelForOrders+">":"Order melalui channel tiket DC STORE."});
-  const payload={flags:32768,allowed_mentions:{parse:[]},components};
-  const old=await setting(env,"limited_listing_message_id","");
-  let message=null;
-  if(old) {
+  const activeItems = (items || []).filter(item => Number(item.stock) > 0);
+  for (let offset = 0; offset < activeItems.length; offset += 8) {
+    const pageItems = activeItems.slice(offset, offset + 8);
+    components.push({
+      type: 17,
+      accent_color: 15548997,
+      components: [
+        { type: 10, content: "**LIMITED INVENTORY " + (Math.floor(offset / 8) + 1) + "**" },
+        ...pageItems.map(item => ({
+          type: 9,
+          components: [{
+            type: 10,
+            content: String(item.name || "Roblox Limited #" + item.item_id).replace(/[\r\n]/g, " ").slice(0, 100) +
+              "  |  **Stok: " + Math.max(0, Number(item.stock) || 0) + "**"
+          }]
+        }))
+      ]
+    });
+  }
+  if (!activeItems.length) {
+    components.push({ type: 10, content: "Belum ada Limited Item dengan stok tersedia." });
+  }
+  components.push({ type: 14, spacing: 1 });
+  components.push({ type: 10, content: "Jumlah: **" + activeItems.length + " jenis item** · **" +
+    activeItems.reduce((sum, item) => sum + Math.max(0, Number(item.stock) || 0), 0) + " salinan**" });
+  return components;
+}
+
+export async function publishLimitedListing(env) {
+  const channel = String(await setting(env, "limited_listing_channel_id", "")).trim();
+  if (!/^\d{15,22}$/.test(channel)) throw new Error("Limited Listing Channel ID belum dikonfigurasi di Beranda.");
+  if (!env.DISCORD_BOT_TOKEN) throw new Error("DISCORD_BOT_TOKEN belum dikonfigurasi.");
+  const [rows, timestamp] = await Promise.all([
+    env.DB.prepare("SELECT item_id,name,stock FROM limited_inventory_items WHERE stock>0 ORDER BY name COLLATE NOCASE").all(),
+    setting(env, "limited_inventory_last_updated_at", await setting(env, "rolimons_inventory_last_updated_at", ""))
+  ]);
+  const items = rows.results || [];
+  const components = buildLimitedListingComponents(items, timestamp);
+  const payload = { flags: 32768, allowed_mentions: { parse: [] }, components };
+  const old = await setting(env, "limited_listing_message_id", "");
+  let message = null;
+  if (old) {
     try {
-      message=await discordApi("/channels/"+channel+"/messages/"+old,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)});
-    } catch(error) {
-      // A saved message can become uneditable when it was created by another bot,
-      // moved to a channel the bot can no longer manage, or permissions changed.
-      // Try a fresh message once; if Send Messages is also missing, surface that
-      // Discord error instead of pretending the listing was updated.
-      if(error.status!==404 && error.status!==403) throw error;
-      console.warn("Limited listing message could not be edited; attempting a replacement message.",{
-        channel_id:channel,message_id:old,status:error.status
+      message = await discordApi("/channels/" + channel + "/messages/" + old, env.DISCORD_BOT_TOKEN, {
+        method: "PATCH", body: JSON.stringify(payload)
+      });
+    } catch (error) {
+      if (error.status !== 404 && error.status !== 403) throw error;
+      console.warn("Limited listing message could not be edited; attempting replacement.", {
+        channel_id: channel, message_id: old, status: error.status
       });
     }
   }
-  if(!message) message=await discordApi("/channels/"+channel+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
-  const now=new Date().toISOString();
+  if (!message) message = await discordApi("/channels/" + channel + "/messages", env.DISCORD_BOT_TOKEN, {
+    method: "POST", body: JSON.stringify(payload)
+  });
+  if (!message?.id) throw new Error("Discord tidak mengembalikan Message ID setelah menerima listing.");
+  const now = new Date().toISOString();
   await Promise.all([
-    setSetting(env,"limited_listing_message_id",message.id),
-    setSetting(env,"limited_listing_last_published_at",now)
+    setSetting(env, "limited_listing_message_id", message.id),
+    setSetting(env, "limited_listing_last_published_at", now),
+    setSetting(env, "limited_listing_item_count", items.length),
+    setSetting(env, "limited_listing_copy_count", items.reduce((sum, item) => sum + Number(item.stock || 0), 0))
   ]);
-  return {ok:true,message_id:message.id,channel_id:channel,last_updated_at:formatted};
+  return {
+    ok: true, message_id: message.id, channel_id: channel, last_updated_at: timestamp,
+    item_count: items.length, copy_count: items.reduce((sum, item) => sum + Number(item.stock || 0), 0)
+  };
 }

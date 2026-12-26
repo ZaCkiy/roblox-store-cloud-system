@@ -18,6 +18,16 @@ export function calculateRobloxBackoff(attempt, retryAfter = 0) {
   return Math.max(Math.max(0, Number(retryAfter) || 0), Math.min(BASE_BACKOFF_MS * (2 ** exponent), MAX_BACKOFF_MS));
 }
 
+export function getRobloxCooldown(lastRequestAt = 0, retryAt = 0, now = Date.now()) {
+  const retry = Math.max(0, Number(retryAt) || 0);
+  const safeUntil = Math.max(retry, (Number(lastRequestAt) || 0) + REQUEST_COOLDOWN_MS);
+  return {
+    cooldown_status: retry > now ? "rate_limited" : safeUntil > now ? "cooldown" : "ready",
+    cooldown_until: safeUntil,
+    remaining_ms: Math.max(0, safeUntil - now)
+  };
+}
+
 export function countChangedInventoryItems(existingRows, nextItems) {
   const existingById = new Map((existingRows || []).map(row => [String(row.item_id), row]));
   const nextIds = new Set((nextItems || []).map(item => String(item.item_id)));
@@ -122,11 +132,11 @@ async function setSetting(env, key, value) {
     .bind(key, String(value)).run();
 }
 
-async function cachedResult(env, userId, status, message = "") {
+async function cachedResult(env, userId, status, message = "", cooldown = {}) {
   const rows = await env.DB.prepare("SELECT COUNT(*) AS total FROM limited_inventory_items WHERE stock>0").first();
   const lastUpdated = await getSetting(env, "limited_inventory_last_updated_at", await getSetting(env, "rolimons_inventory_last_updated_at", ""));
   if (Number(rows?.total || 0) > 0 && lastUpdated) {
-    return { ok: true, cached: true, status, user_id: userId, last_updated_at: lastUpdated, message };
+    return { ok: true, cached: true, status, user_id: userId, last_updated_at: lastUpdated, message, ...cooldown };
   }
   throw new Error(message || "Belum ada data inventory tersimpan. Sinkronisasi belum berhasil.");
 }
@@ -138,9 +148,13 @@ export async function syncRobloxInventory(env, { force = false } = {}) {
   const now = Date.now();
   const retryAt = Number(await getSetting(env, "limited_inventory_retry_at", "0")) || 0;
   const lastRequest = Number(await getSetting(env, "limited_inventory_last_request_at", "0")) || 0;
-  const cooldownUntil = lastRequest + REQUEST_COOLDOWN_MS;
-  if (retryAt > now) return cachedResult(env, userId, "rate_limited", "Roblox meminta jeda hingga " + new Date(retryAt).toISOString() + ". Data sebelumnya tetap dipakai.");
-  if (cooldownUntil > now) return cachedResult(env, userId, "cooldown", "Request terakhir masih dalam jeda aman. Data tersimpan tetap ditampilkan.");
+  const cooldown = getRobloxCooldown(lastRequest, retryAt, now);
+  if (cooldown.cooldown_status === "rate_limited") return cachedResult(env, userId, "rate_limited", "Roblox sedang membatasi request. Data tersimpan tetap dipakai.", {
+    retry_at: retryAt, ...cooldown
+  });
+  if (cooldown.cooldown_status === "cooldown") return cachedResult(env, userId, "cooldown", "Sinkronisasi terakhir baru saja dijalankan. Data tersimpan tetap dipakai.", {
+    retry_at: 0, ...cooldown
+  });
   await setSetting(env, "limited_inventory_last_request_at", now);
   const failures = Number(await getSetting(env, "limited_inventory_429_count", "0")) || 0;
   try {

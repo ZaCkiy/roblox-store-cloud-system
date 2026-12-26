@@ -4,7 +4,8 @@ import {
   normalizeRobloxCollectibles,
   fetchRobloxCollectibles,
   calculateRobloxBackoff,
-  countChangedInventoryItems
+  countChangedInventoryItems,
+  getRobloxCooldown
 } from "../src/roblox-inventory.js";
 
 test("counts changed, new, and removed inventory rows without undefined identifiers", () => {
@@ -91,4 +92,15 @@ test("exponential backoff respects Retry-After and caps at one hour", () => {
   assert.equal(calculateRobloxBackoff(3), 240000);
   assert.equal(calculateRobloxBackoff(20), 3600000);
   assert.equal(calculateRobloxBackoff(1, 180000), 180000);
+});
+
+test("reports Roblox request cooldown with a precise remaining countdown", () => {
+  const now = 100000;
+  assert.deepEqual(getRobloxCooldown(95000, 0, now), {
+    cooldown_status: "cooldown", cooldown_until: 110000, remaining_ms: 10000
+  });
+  assert.deepEqual(getRobloxCooldown(95000, 130000, now), {
+    cooldown_status: "rate_limited", cooldown_until: 130000, remaining_ms: 30000
+  });
+  assert.equal(getRobloxCooldown(0, 0, now).cooldown_status, "ready");
 });

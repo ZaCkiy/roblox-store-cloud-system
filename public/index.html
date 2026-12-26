@@ -40,7 +40,7 @@
 <section id="panel-logs" class="hidden"><div class="card"><h2>Tiket Storefront V2</h2><p class="muted">Daftar tiket terbaru beserta snapshot konfigurasi, jawaban formulir, dan histori penawaran harga.</p><div id="storefrontTicketsList"></div></div><div class="card"><h2>Riwayat Transaksi</h2><p class="muted">Reset log menghapus seluruh catatan transaksi dari database. Historis player dapat dihapus satu per satu.</p><button class="danger" onclick="resetAllLogs()">Reset Semua Log Transaksi</button><div id="logsList"></div></div><div class="card"><h2>Reset Historis Player</h2><div id="historyPlayers"></div></div></section>
 <div id="ticketDetailModal" class="modal-overlay hidden" onclick="if(event.target===this)this.classList.add('hidden')"><div class="modal-box"><div class="row" style="justify-content:space-between"><h2 id="tdTitle">Detail Tiket</h2><button class="secondary" onclick="$('ticketDetailModal').classList.add('hidden')">Tutup</button></div><div id="tdBody" class="muted">Memuat...</div></div></div>
 </section></main><script>
-const $=id=>document.getElementById(id);let state={products:[],discountCodes:[],admins:[],permissions:[],templates:[],transactions:[],paymentMethods:[],uiConfig:null},iconData="",qrisImageData=null,paymentAssetData={},inventoryRefreshTimer=null;
+const $=id=>document.getElementById(id);let state={products:[],discountCodes:[],admins:[],permissions:[],templates:[],transactions:[],paymentMethods:[],uiConfig:null},iconData="",qrisImageData=null,paymentAssetData={},inventoryRefreshTimer=null,cooldownTimer=null;
 async function api(path,method="GET",body){const r=await fetch(path,{method,headers:{"content-type":"application/json"},body:body?JSON.stringify(body):undefined});const raw=await r.text();let d={};try{d=raw?JSON.parse(raw):{}}catch{}if(!r.ok)throw Error(d.error||"Server HTTP "+r.status);return d}
 function msg(t){$("notice").textContent=t}
 let botChatRecipient=null;
@@ -138,7 +138,7 @@ function renderLimitedInventory(data){
  if(data?.status==="rate_limited"){
   const retry=Number(data.retry_at||0);
   const retryText=retry>0?new Intl.DateTimeFormat("id-ID",{timeZone:"Asia/Jakarta",dateStyle:"short",timeStyle:"short"}).format(new Date(retry))+" WIB":"setelah jeda dari Roblox";
-  $("rolimonsSyncStatus").textContent="Roblox membatasi request (HTTP 429). Data inventory sebelumnya tetap dipertahankan. Coba lagi setelah "+retryText+".";
+  $("rolimonsSyncStatus").textContent="INFO · Roblox sedang membatasi request. Data terakhir tetap aktif. Bisa mencoba lagi "+retryText+".";
  }else if(data?.status==="failed"){
   const latest=Array.isArray(data.logs)?data.logs[0]:null;
   $("rolimonsSyncStatus").textContent="Sinkronisasi Roblox gagal. Data lama tidak dihapus."+ (latest?.error_message?" "+latest.error_message:"");
@@ -148,11 +148,31 @@ function renderLimitedInventory(data){
  }else{
   $("rolimonsSyncStatus").textContent="Belum ada sinkronisasi inventory Roblox yang berhasil.";
  }
-  $("limitedInventoryList").innerHTML=items.map(item=>'<article class="inventory-item"><div class="inventory-info"><div class="inventory-name">'+esc(item.name)+'</div><div class="inventory-meta">Stok: <b>'+Number(item.stock||0)+'</b></div><div class="inventory-edit"><label class="label" for="limited_price_'+item.item_id+'">Harga jual (Rp)</label><input id="limited_price_'+item.item_id+'" type="number" min="0" step="1" value="'+Number(item.price_idr||0)+'" placeholder="Harga jual"><label class="label" for="limited_collection_'+item.item_id+'">Collection</label><select id="limited_collection_'+item.item_id+'"><option value="LIVE" '+(item.collection_name==="LIVE"?"selected":"")+' >Live Collection</option><option value="OTHER" '+(item.collection_name==="OTHER"?"selected":"")+' >Other Collection</option></select><button class="secondary" data-id="'+item.item_id+'" onclick="saveLimitedItem(this.dataset.id)">Simpan Harga</button></div></div></article>').join("")||'<div class="empty-state">Data inventory Limited belum tersedia. Tekan Update Now untuk mengambil data dari Roblox.</div>';
+ const cooldownUntil=Number(data?.cooldown_until||Math.max(Number(data?.retry_at||0),Number(data?.last_request_at||0)+15000));
+ if(cooldownUntil>Date.now()) startInventoryCooldown(cooldownUntil);
+ else stopInventoryCooldown();
+ $("limitedInventoryList").innerHTML=items.map(item=>'<article class="inventory-item"><div class="inventory-info"><div class="inventory-name">'+esc(item.name)+'</div><div class="inventory-meta">Stok: <b>'+Number(item.stock||0)+'</b></div><div class="inventory-edit"><label class="label" for="limited_price_'+item.item_id+'">Harga jual (Rp)</label><input id="limited_price_'+item.item_id+'" type="number" min="0" step="1" value="'+Number(item.price_idr||0)+'" placeholder="Harga jual"><label class="label" for="limited_collection_'+item.item_id+'">Collection</label><select id="limited_collection_'+item.item_id+'"><option value="LIVE" '+(item.collection_name==="LIVE"?"selected":"")+' >Live Collection</option><option value="OTHER" '+(item.collection_name==="OTHER"?"selected":"")+' >Other Collection</option></select><button class="secondary" data-id="'+item.item_id+'" onclick="saveLimitedItem(this.dataset.id)">Simpan Harga</button></div></div></article>').join("")||'<div class="empty-state">Data inventory Limited belum tersedia. Tekan Update Now untuk mengambil data dari Roblox.</div>';
 }
 function renderManualProducts(products){
  const items=(products||[]).filter(item=>Number(item.active)!==0);$("manualProductCount").textContent=items.length+" produk";
  $("manualProductsList").innerHTML=items.map(item=>'<article class="product manual-product">'+(item.icon_data?'<img loading="lazy" src="'+esc(item.icon_data)+'" alt="'+esc(item.name)+'">':'<div class="manual-placeholder">▧</div>')+'<div class="name">'+esc(item.name)+'</div><div class="muted">'+esc(item.category||"OTHER")+'</div><div class="manual-price">Rp'+Number(item.price_idr||0).toLocaleString("id-ID")+'</div><div class="muted">Stok: '+Number(item.stock||0)+'</div>'+(Number(item.discount_percent||0)>0?'<div class="muted">Diskon '+Number(item.discount_percent)+'%</div>':'')+'<div class="row" style="margin-top:10px"><button class="secondary" onclick="editManualProduct('+item.id+')">Edit</button><button class="danger" onclick="deleteProduct('+item.id+')">Hapus</button></div></article>').join("")||'<div class="empty-state">Belum ada produk manual. Tambahkan dari form di atas.</div>';
+}
+function stopInventoryCooldown(){
+ if(cooldownTimer){clearInterval(cooldownTimer);cooldownTimer=null}
+ document.querySelectorAll('button[onclick="updateRolimonsNow()"]').forEach(button=>{button.disabled=false;button.textContent="Update Now"});
+}
+function startInventoryCooldown(until){
+ if(cooldownTimer)clearInterval(cooldownTimer);
+ const buttons=[...document.querySelectorAll('button[onclick="updateRolimonsNow()"]')];
+ const tick=()=>{
+  const remaining=Math.max(0,until-Date.now());
+  if(remaining<=0){stopInventoryCooldown();$("rolimonsSyncStatus").textContent="Jeda selesai. Update Now sudah tersedia.";return}
+  const seconds=Math.ceil(remaining/1000),minutes=Math.floor(seconds/60),rest=seconds%60;
+  const countdown=minutes?minutes+":"+String(rest).padStart(2,"0"):seconds+" detik";
+  $("rolimonsSyncStatus").textContent="INFO · Jeda request aktif. Data terakhir tetap ditampilkan. Update Now tersedia dalam "+countdown+".";
+  buttons.forEach(button=>{button.disabled=true;button.textContent="Tunggu "+countdown});
+ };
+ tick();cooldownTimer=setInterval(tick,1000);
 }
 async function saveLimitedItem(itemId){
  try{await api("/api/limited-inventory/price","POST",{item_id:itemId,price_idr:Number($("limited_price_"+itemId).value),collection_name:$("limited_collection_"+itemId).value});
@@ -181,19 +201,23 @@ async function updateRolimonsNow(){
   const items=Array.isArray(state.rolimonsInventory?.items)?state.rolimonsInventory.items:[];
   const count=items.filter(item=>Number(item.stock)>0).length;
   if(sync.cached){
-   $("rolimonsSyncStatus").textContent="Request Roblox sedang dibatasi atau masih dalam jeda aman. Data terakhir tetap tersedia. "+count+" jenis item tersimpan. Last Updated: "+formatJakartaTime(sync.last_updated_at||state.rolimonsInventory?.last_updated_at)+" WIB. "+(sync.message||"");
-   msg("Data inventory terakhir tetap dimuat. "+(sync.message||""));
+   const until=Number(sync.cooldown_until||sync.retry_at||0);
+   if(until>Date.now())startInventoryCooldown(until);
+   const listingText=result.listing?" Discord berhasil disinkronkan ("+Number(result.listing.item_count||count)+" jenis item, "+Number(result.listing.copy_count||0)+" salinan).":result.listing_error?" Gagal mengirim ke Discord: "+result.listing_error:" Channel listing belum dikonfigurasi.";
+   $("rolimonsSyncStatus").textContent="INFO · Request belum dijalankan karena jeda aman. Data terakhir tetap digunakan. Last Updated: "+formatJakartaTime(sync.last_updated_at||state.rolimonsInventory?.last_updated_at)+" WIB."+listingText;
+   msg("Data tersimpan tetap digunakan."+listingText);
   }else{
    const synced=Number(sync.item_count??count),copies=Number(sync.copy_count||0);
-   $("rolimonsSyncStatus").textContent="Sinkronisasi Roblox berhasil. "+synced+" jenis item, "+copies+" salinan, "+Number(sync.page_count||0)+" halaman. "+(result.listing?"Listing Discord diperbarui.":result.listing_error?"Inventory sukses, listing Discord gagal: "+result.listing_error:"Inventory sukses. Channel listing belum dikonfigurasi.");
-   msg("Inventory Limited berhasil disinkronkan dari Roblox.");
+   const listingText=result.listing?"Discord menerima "+Number(result.listing.item_count||0)+" jenis item dan "+Number(result.listing.copy_count||0)+" salinan.":result.listing_error?"Gagal mengirim listing Discord: "+result.listing_error:"Channel listing belum dikonfigurasi.";
+   $("rolimonsSyncStatus").textContent="SYNC BERHASIL · "+synced+" jenis item, "+copies+" salinan, "+Number(sync.page_count||0)+" halaman. "+listingText;
+   msg("Sinkronisasi Roblox selesai. "+listingText);
   }
  }catch(error){
   try{await load()}catch{}
   $("rolimonsSyncStatus").textContent=error.message;
   msg(error.message);
  }finally{
-  buttons.forEach(button=>{button.disabled=false;button.textContent="Update Now"});
+  buttons.forEach(button=>{if(!cooldownTimer){button.disabled=false;button.textContent="Update Now"}});
  }
 }
 function resetManualProduct(){
