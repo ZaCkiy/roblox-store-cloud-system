@@ -52,3 +52,21 @@ test("Discord listing uses safe fallback ticket channel when configuration is in
   assert.equal(components[4].content, "OrderHere <#1585622348642394185>");
   assert.match(components[1].content, /Last Updated: Belum tersedia \(Realtime\)/);
 });
+
+test("each collection renders a three-column monospaced table with aligned values", () => {
+  const components = buildLimitedListingComponents([
+    { item_id: "1", name: "8-Bit Extra Life", stock: 1, price_idr: 0, collection_name: "LIVE" },
+    { item_id: "2", name: "8-Bit HP Bar", stock: 12, price_idr: 125000, collection_name: "LIVE" },
+    { item_id: "3", name: "Shaggy", stock: 2, price_idr: 2650000, collection_name: "OTHER" }
+  ]);
+  for (const index of [0, 2]) {
+    const content = components[2].components[index].content;
+    assert.match(content, /Nama Item\\s+Stok\\s+Harga/);
+    assert.match(content, /\\`\\`\\`[\\s\\S]*\\`\\`\\`/);
+    const tableLines = content.split("\\n").filter(line => line.includes("  "));
+    assert.ok(tableLines.length >= 3);
+    for (const line of tableLines) {
+      assert.equal(line.split(/ {2,}/).length, 3);
+    }
+  }
+});
