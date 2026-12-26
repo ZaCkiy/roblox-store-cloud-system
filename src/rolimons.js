@@ -1,0 +1,261 @@
+import { discordApi } from "./discord.js";
+
+const ROLIMONS_BASE = "https://api.rolimons.com";
+const CATALOG_TTL_MS = 24 * 60 * 60 * 1000;
+const REQUEST_COOLDOWN_MS = 60 * 1000;
+
+async function setting(env,key,fallback="") {
+  const row=await env.DB.prepare("SELECT value FROM settings WHERE key=?").bind(key).first();
+  return row?.value ?? fallback;
+}
+
+async function setSetting(env,key,value) {
+  await env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES(?,?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(key,String(value)).run();
+}
+
+async function fetchRolimonsJson(url) {
+  const response=await fetch(url,{
+    headers:{
+      "Accept":"application/json",
+      "User-Agent":"DC-STORE-Limited-Inventory/1.0 (Rolimons data attribution)"
+    },
+    signal:AbortSignal.timeout(18000)
+  });
+  const body=await response.text();
+  if(!response.ok) {
+    const error=new Error("Rolimons returned HTTP "+response.status);
+    error.status=response.status;
+    error.detail=body.slice(0,300);
+    throw error;
+  }
+  try { return JSON.parse(body); }
+  catch { throw new Error("Rolimons returned invalid JSON."); }
+}
+
+export function normalizeItemDetails(payload) {
+  const source=payload?.items||payload?.assets||payload?.data?.items||{};
+  const result=[];
+  for(const [rawId,data] of Object.entries(source)) {
+    const id=String(rawId);
+    if(!/^\d+$/.test(id)||!Array.isArray(data)) continue;
+    result.push({
+      item_id:id,
+      name:String(data[0]||"Item #"+id).slice(0,100),
+      acronym:String(data[1]||"").slice(0,30),
+      rap:Math.max(0,Number(data[2])||0),
+      value:Math.max(0,Number(data[3])||0)
+    });
+  }
+  return result;
+}
+
+export function normalizeThumbnails(payload) {
+  const source=payload?.items||payload?.assets||payload?.thumbs||{};
+  return Object.fromEntries(Object.entries(source).filter(([id,url])=>/^\d+$/.test(String(id))&&typeof url==="string"&&/^https:\/\//i.test(url)));
+}
+
+async function refreshCatalog(env,force=false) {
+  const last=Number(await setting(env,"rolimons_catalog_last_updated_at","0"))||0;
+  if(!force && Date.now()-last<CATALOG_TTL_MS) return {refreshed:false};
+  let details;
+  try {
+    try { details=await fetchRolimonsJson(ROLIMONS_BASE+"/items/v2/itemdetails"); }
+    catch(firstError) {
+      if(firstError.status!==404) throw firstError;
+      details=await fetchRolimonsJson("https://www.rolimons.com/itemapi/itemdetails");
+    }
+  } catch(error) {
+    // Item details are useful enrichment, but an unavailable catalog must not
+    // cause a valid playerassets snapshot to be discarded.
+    console.warn("Rolimons item catalog refresh skipped:",error.message);
+    return {refreshed:false,error:error.message};
+  }
+
+  let thumbs={};
+  try { thumbs=normalizeThumbnails(await fetchRolimonsJson(ROLIMONS_BASE+"/itemthumbs/v2/thumbssm")); }
+  catch {
+    try { thumbs=normalizeThumbnails(await fetchRolimonsJson(ROLIMONS_BASE+"/itemthumbs/v1/thumbssm")); }
+    catch(error){ console.warn("Rolimons thumbnails refresh skipped:",error.message); }
+  }
+
+  const items=normalizeItemDetails(details);
+  for(let i=0;i<items.length;i+=80) {
+    const batch=items.slice(i,i+80).map(item=>{
+      const thumb=thumbs[item.item_id]||"";
+      return env.DB.prepare(
+        "INSERT INTO rolimons_item_catalog(item_id,name,acronym,rap,value,thumbnail_url,refreshed_at) VALUES(?,?,?,?,?,?,CURRENT_TIMESTAMP) ON CONFLICT(item_id) DO UPDATE SET name=excluded.name,acronym=excluded.acronym,rap=excluded.rap,value=excluded.value,thumbnail_url=CASE WHEN excluded.thumbnail_url<>'' THEN excluded.thumbnail_url ELSE rolimons_item_catalog.thumbnail_url END,refreshed_at=CURRENT_TIMESTAMP"
+      ).bind(item.item_id,item.name,item.acronym,item.rap,item.value,thumb);
+    });
+    if(batch.length) await env.DB.batch(batch);
+  }
+  await setSetting(env,"rolimons_catalog_last_updated_at",Date.now());
+  return {refreshed:true,count:items.length};
+}
+
+export function getInventoryMap(payload) {
+  const map=payload?.playerAssets||payload?.player_assets||payload?.assets;
+  if(!map||typeof map!=="object"||Array.isArray(map)) throw new Error("Format inventory Rolimons tidak dikenali. Stok lama dipertahankan.");
+  if(payload?.success===false) throw new Error(String(payload?.message||"Rolimons gagal membaca inventory."));
+  return map;
+}
+ 
+export function normalizePlayerInventory(payload) {
+  const map=getInventoryMap(payload);
+  return Object.entries(map)
+    .filter(([itemId])=>/^\d+$/.test(String(itemId)))
+    .map(([itemId,owned])=>({
+      item_id:String(itemId),
+      stock:Array.isArray(owned)?owned.length:Math.max(0,Number(owned)||0)
+    }))
+    .filter(item=>item.stock>0);
+}
+
+export async function syncRolimonsInventory(env,{force=false}={}) {
+  const userId=String(await setting(env,"rolimons_user_id","3181935827")).trim();
+  if(!/^\d{1,20}$/.test(userId)) throw new Error("Rolimons User ID tidak valid.");
+  const lastRequest=Number(await setting(env,"rolimons_inventory_last_request_at","0"))||0;
+  if(!force && Date.now()-lastRequest<REQUEST_COOLDOWN_MS) {
+    const lastUpdated=await setting(env,"rolimons_inventory_last_updated_at","");
+    return {ok:true,cached:true,cooldown:true,last_updated_at:lastUpdated};
+  }
+  await setSetting(env,"rolimons_inventory_last_request_at",Date.now());
+
+  try {
+    const [player,assets] = await Promise.all([
+      fetchRolimonsJson("https://www.rolimons.com/playerapi/player/"+userId).catch(()=>null),
+      fetchRolimonsJson(ROLIMONS_BASE+"/players/v1/playerassets/"+userId)
+    ]);
+    if(player?.privacy_enabled===true) throw new Error("Inventory Rolimons bersifat private. Tidak ada stok yang diubah.");
+    const owned=normalizePlayerInventory(assets);
+
+    const catalog=await refreshCatalog(env,false);
+    const ids=owned.map(x=>x.item_id);
+    let catalogRows=[];
+    if(ids.length) {
+      for(let i=0;i<ids.length;i+=80) {
+        const chunk=ids.slice(i,i+80);
+        const placeholders=chunk.map(()=>"?").join(",");
+        const rows=await env.DB.prepare("SELECT item_id,name,acronym,rap,value,thumbnail_url FROM rolimons_item_catalog WHERE item_id IN ("+placeholders+")").bind(...chunk).all();
+        catalogRows.push(...(rows.results||[]));
+      }
+    }
+    const catalogById=new Map(catalogRows.map(row=>[String(row.item_id),row]));
+    const existingRows=await env.DB.prepare("SELECT item_id,name,acronym,rap,value,thumbnail_url FROM limited_inventory_items").all();
+    const existingById=new Map((existingRows.results||[]).map(row=>[String(row.item_id),row]));
+    const stmts=[];
+    for(const item of owned) {
+      const meta=catalogById.get(item.item_id)||existingById.get(item.item_id)||{};
+      const name=String(meta.name||("Roblox Limited #"+item.item_id)).slice(0,100);
+      const acronym=String(meta.acronym||"").slice(0,30);
+      const rap=Math.max(0,Number(meta.rap)||0);
+      const value=Math.max(0,Number(meta.value)||0);
+      const thumbnail=String(meta.thumbnail_url||"");
+      stmts.push(env.DB.prepare(
+        "INSERT INTO limited_inventory_items(item_id,name,acronym,rap,value,stock,price_idr,thumbnail_url,collection_name,last_seen_at,updated_at) VALUES(?,?,?,?,?,?,0,?,'LIVE',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(item_id) DO UPDATE SET name=excluded.name,acronym=excluded.acronym,rap=excluded.rap,value=excluded.value,stock=excluded.stock,thumbnail_url=CASE WHEN excluded.thumbnail_url<>'' THEN excluded.thumbnail_url ELSE limited_inventory_items.thumbnail_url END,last_seen_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP"
+      ).bind(item.item_id,name,acronym,rap,value,item.stock,thumbnail));
+    }
+    if(stmts.length) {
+      for(let i=0;i<stmts.length;i+=80) await env.DB.batch(stmts.slice(i,i+80));
+    }
+    const currentIds=new Set(ids);
+    const allExisting=existingRows.results||[];
+    const stale=allExisting.map(x=>String(x.item_id)).filter(id=>!currentIds.has(id));
+    for(let i=0;i<stale.length;i+=80) {
+      const chunk=stale.slice(i,i+80), placeholders=chunk.map(()=>"?").join(",");
+      await env.DB.prepare("UPDATE limited_inventory_items SET stock=0,updated_at=CURRENT_TIMESTAMP WHERE item_id IN ("+placeholders+")").bind(...chunk).run();
+    }
+
+    const timestamp=new Date().toISOString();
+    const previousCount=Number((await env.DB.prepare("SELECT COUNT(*) AS total FROM limited_inventory_items WHERE stock>0").first())?.total||0);
+    const log=await env.DB.prepare("INSERT INTO limited_inventory_sync_logs(source,status,item_count,changed_count,error_message) VALUES('rolimons','success',?,?,?)").bind(owned.length,Math.abs(owned.length-previousCount),"").run();
+    await setSetting(env,"rolimons_inventory_last_updated_at",timestamp);
+    await setSetting(env,"rolimons_inventory_sync_status","success");
+    return {ok:true,cached:false,user_id:userId,item_count:owned.length,catalog_refreshed:catalog.refreshed,last_updated_at:timestamp,log_id:log.meta?.last_row_id||null};
+  } catch(error) {
+    await env.DB.prepare("INSERT INTO limited_inventory_sync_logs(source,status,item_count,changed_count,error_message) VALUES('rolimons','failed',0,0,?)").bind(String(error.message||error).slice(0,500)).run().catch(()=>{});
+    await setSetting(env,"rolimons_inventory_sync_status","failed");
+    throw error;
+  }
+}
+
+export async function listLimitedInventory(env) {
+  const [items,last,status,userId,logs]=await Promise.all([
+    env.DB.prepare("SELECT item_id,name,acronym,rap,value,stock,price_idr,thumbnail_url,collection_name,last_seen_at,updated_at FROM limited_inventory_items ORDER BY name COLLATE NOCASE").all(),
+    setting(env,"rolimons_inventory_last_updated_at",""),
+    setting(env,"rolimons_inventory_sync_status","not_synced"),
+    setting(env,"rolimons_user_id","3181935827"),
+    env.DB.prepare("SELECT id,status,item_count,changed_count,error_message,created_at FROM limited_inventory_sync_logs ORDER BY id DESC LIMIT 8").all()
+  ]);
+  return {items:items.results||[],last_updated_at:last,status,user_id:userId,logs:logs.results||[]};
+}
+
+export async function saveLimitedItem(env,body) {
+  const itemId=String(body.item_id||"").trim();
+  const price=Number(body.price_idr);
+  const collection=String(body.collection_name||"LIVE").toUpperCase();
+  if(!/^\d+$/.test(itemId)||!Number.isSafeInteger(price)||price<0||price>100000000000||!["LIVE","OTHER"].includes(collection)) {
+    throw new Error("Item ID, harga, atau collection tidak valid.");
+  }
+  const result=await env.DB.prepare("UPDATE limited_inventory_items SET price_idr=?,collection_name=?,updated_at=CURRENT_TIMESTAMP WHERE item_id=?").bind(price,collection,itemId).run();
+  if(!Number(result.meta?.changes||0)) throw new Error("Item inventory tidak ditemukan. Jalankan Update Now terlebih dahulu.");
+  return {ok:true};
+}
+
+export async function publishLimitedListing(env) {
+  const channel=String(await setting(env,"limited_listing_channel_id","")).trim();
+  if(!/^\d{15,22}$/.test(channel)) throw new Error("Limited Listing Channel ID belum dikonfigurasi di Beranda.");
+  if(!env.DISCORD_BOT_TOKEN) throw new Error("DISCORD_BOT_TOKEN belum dikonfigurasi.");
+  const channelForOrders=String(await setting(env,"ticket_channel_id","")).trim();
+  const publicOrigin=String(env.STORE_PUBLIC_ORIGIN||"https://roblox-store-cloud-system.mohmuzaki16.workers.dev").replace(/\/+$/, "");
+  const [live,other]=await Promise.all([
+    env.DB.prepare("SELECT item_id,name,stock,price_idr,rap,value,thumbnail_url FROM limited_inventory_items WHERE stock>0 AND collection_name='LIVE' AND price_idr>0 ORDER BY name COLLATE NOCASE LIMIT 5").all(),
+    env.DB.prepare("SELECT id,name,stock,price_idr,icon_data FROM products WHERE active=1 AND stock>0 ORDER BY name COLLATE NOCASE LIMIT 5").all()
+  ]);
+  const timestamp=await setting(env,"rolimons_inventory_last_updated_at","");
+  const formatted=timestamp
+    ? (()=>{const p=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Jakarta",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(timestamp));const v=Object.fromEntries(p.map(x=>[x.type,x.value]));return v.day+"/"+v.month+"/"+v.year+"-"+v.hour+":"+v.minute})()
+    : "Belum ada sinkronisasi";
+  const components=[
+    {type:10,content:"### 👑 FS STORE — PRICELIST ITEM LIMITED"},
+    {type:10,content:"↳ Harga di bawah dapat berubah sewaktu-waktu sesuai value marketplace\n↳ Harga di bawah telah disesuaikan untuk harga market sekarang\n↳ Jam Operasional: 15.00 – 22.00 WIB\n\n**Last Updated: "+formatted+" (Realtime)**"}
+  ];
+  const addCollection=(title,rows,kind)=>{
+    const items=rows.results||[];
+    const children=[{type:10,content:"**"+title+"**"}];
+    for(const item of items) {
+      const name=String(item.name||"Item").replace(/[\r\n]/g," ").slice(0,100);
+      const section={
+        type:9,
+        components:[{type:10,content:name+" ➜ "+new Intl.NumberFormat("id-ID",{style:"currency",currency:"IDR",maximumFractionDigits:0}).format(Number(item.price_idr||0))+" ➜ **Stok: "+Number(item.stock||0)+"**"}]
+      };
+      const thumb=kind==="manual"
+        ? (item.icon_data?publicOrigin+"/media/products/"+item.id:"")
+        : String(item.thumbnail_url||"");
+      if(thumb.startsWith("https://")) section.accessory={type:11,media:{url:thumb}};
+      children.push(section);
+    }
+    if(items.length) {
+      children.push({type:1,components:items.map(item=>({type:2,style:1,label:"Order",custom_id:"limited_order:"+kind+":"+(kind==="manual"?item.id:item.item_id)}))});
+    } else children.push({type:10,content:"Belum ada produk dengan harga dan stok tersedia."});
+    return {type:17,accent_color:15548997,components:children};
+  };
+  components.push(addCollection("LIVE COLLECTION",live,"inventory"));
+  components.push({type:14,spacing:1});
+  components.push(addCollection("OTHER COLLECTION",other,"manual"));
+  components.push({type:14,spacing:1});
+  components.push({type:10,content:channelForOrders?"OrderHere ⁠<#"+channelForOrders+">":"Order melalui channel tiket DC STORE."});
+  const payload={flags:32768,allowed_mentions:{parse:[]},components};
+  const old=await setting(env,"limited_listing_message_id","");
+  let message=null;
+  if(old) {
+    try { message=await discordApi("/channels/"+channel+"/messages/"+old,env.DISCORD_BOT_TOKEN,{method:"PATCH",body:JSON.stringify(payload)}); }
+    catch(error) { if(error.status!==404) throw error; }
+  }
+  if(!message) message=await discordApi("/channels/"+channel+"/messages",env.DISCORD_BOT_TOKEN,{method:"POST",body:JSON.stringify(payload)});
+  const now=new Date().toISOString();
+  await Promise.all([
+    setSetting(env,"limited_listing_message_id",message.id),
+    setSetting(env,"limited_listing_last_published_at",now)
+  ]);
+  return {ok:true,message_id:message.id,channel_id:channel,last_updated_at:formatted};
+}

@@ -1,4 +1,5 @@
 import { verifyDiscordRequest, signSession, verifySessionCookie } from "./security.js";
+import { syncRolimonsInventory, listLimitedInventory, saveLimitedItem, publishLimitedListing } from "./rolimons.js";
 import { registerCommands, upsertDashboard, discordApi } from "./discord.js";
 import { buildDashboardEmbed, dashboardData, rupiah, syncMemberCount } from "./store.js";
 import { verifyUserPassword } from "./users.js";
@@ -61,11 +62,45 @@ async function adminApi(request, env, url) {
   }
   const session = await adminAuth(request, env);
   if (!session) return json({ error:"Sesi admin tidak valid." }, 401);
-  const ownerOnly = ["/api/bot-chat/search","/api/bot-chat/send","/api/storefront/menu/publish","/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes","/api/storefront/menu/sync","/api/storefront/claim-panel/sync","/api/ui-config","/api/services","/api/payment-methods"];
+  const ownerOnly = ["/api/rolimons/sync","/api/limited-listing/settings","/api/limited-listing/publish","/api/limited-inventory/price","/api/bot-chat/search","/api/bot-chat/send","/api/storefront/menu/publish","/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes","/api/storefront/menu/sync","/api/storefront/claim-panel/sync","/api/ui-config","/api/services","/api/payment-methods"];
   if (ownerOnly.some(path => url.pathname === path || url.pathname.startsWith(path + "/")) && !["owner","admin"].includes(session.role)) {
     return json({error:"Akses ditolak. Hanya owner/admin yang dapat mengubah konfigurasi ini."},403);
   }
 
+  if (url.pathname === "/api/limited-inventory" && request.method === "GET") {
+    return json(await listLimitedInventory(env));
+  }
+  if (url.pathname === "/api/limited-inventory/price" && request.method === "POST") {
+    const body=await request.json().catch(()=>({}));
+    try { return json(await saveLimitedItem(env,body)); }
+    catch(error) { return json({error:error.message||"Harga item gagal disimpan."},400); }
+  }
+  if (url.pathname === "/api/limited-listing/settings" && request.method === "POST") {
+    const body=await request.json().catch(()=>({}));
+    const channel=String(body.channel_id||"").trim();
+    const userId=String(body.user_id||"3181935827").trim();
+    if(!/^\d{15,22}$/.test(channel)) return json({error:"Limited Listing Channel ID harus berisi 15-22 digit."},400);
+    if(!/^\d{1,20}$/.test(userId)) return json({error:"Rolimons User ID tidak valid."},400);
+    await env.DB.batch([
+      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('limited_listing_channel_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(channel),
+      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('rolimons_user_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(userId)
+    ]);
+    return json({ok:true});
+  }
+  if (url.pathname === "/api/limited-listing/publish" && request.method === "POST") {
+    try { return json(await publishLimitedListing(env)); }
+    catch(error) { return json({error:error.message||"Listing Discord gagal diperbarui."},502); }
+  }
+  if (url.pathname === "/api/rolimons/sync" && request.method === "POST") {
+    try {
+      const sync=await syncRolimonsInventory(env,{force:true});
+      const listing=await publishLimitedListing(env);
+      return json({ok:true,sync,listing});
+    } catch(error) {
+      console.error("Rolimons inventory sync failed:",error);
+      return json({error:error.message||"Sinkronisasi Rolimons gagal. Stok sebelumnya tetap disimpan."},502);
+    }
+  }
   if (url.pathname === "/api/bot-chat/search" && request.method === "POST") {
     const body=await request.json().catch(()=>({}));
     const query=String(body.query||"").trim();
@@ -660,6 +695,16 @@ export default {
   async fetch(request, env, ctx) {
     try {
       const url = new URL(request.url);
+      const productMedia=url.pathname.match(/^\/media\/products\/(\d+)$/);
+      if(productMedia && request.method==="GET") {
+        const row=await env.DB.prepare("SELECT icon_data FROM products WHERE id=? AND active=1").bind(Number(productMedia[1])).first();
+        const value=String(row?.icon_data||"");
+        const match=value.match(/^data:image\/(png|jpeg|webp|gif);base64,([A-Za-z0-9+/=]+)$/);
+        if(!match) return new Response("Not found",{status:404});
+        const bytes=Uint8Array.from(atob(match[2]),c=>c.charCodeAt(0));
+        const mime=match[1]==="jpeg"?"image/jpeg":"image/"+match[1];
+        return new Response(bytes,{headers:{"content-type":mime,"cache-control":"public, max-age=3600, s-maxage=3600","x-content-type-options":"nosniff"}});
+      }
       if (url.pathname === "/discord/interactions" && request.method === "POST") return handleDiscord(request, env, ctx);
       if (url.pathname.startsWith("/api/")) return await adminApi(request, env, url);
       if (url.pathname === "/health") return json({ok:true,service:"Roblox Store Cloud System",version:"ui-refresh-20261224-1"});
@@ -682,6 +727,15 @@ export default {
   },
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async()=>{
+      if(event.cron==="0 17 * * 0") {
+        try {
+          await syncRolimonsInventory(env,{force:true});
+          await publishLimitedListing(env);
+        } catch(error) {
+          console.error("Weekly Rolimons listing automation failed:",error);
+        }
+        return;
+      }
       const payload = await buildDashboardEmbed(env);
       await upsertDashboard(env,payload);
     })());
