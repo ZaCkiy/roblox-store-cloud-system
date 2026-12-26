@@ -168,3 +168,29 @@ test("saving a Limited item verifies persisted price and collection before publi
   const result = await saveLimitedItem({ DB: db }, { item_id: "202", price_idr: 2650000, collection_name: "OTHER" });
   assert.deepEqual(result, { ok: true, item_id: "202", price_idr: 2650000, collection_name: "OTHER" });
 });
+
+test("saving an item as OTHER makes it appear in the Discord Other Collection section", async () => {
+  const row = { item_id: "303", name: "Verified Other Item", stock: 2, price_idr: 0, collection_name: "LIVE" };
+  const db = {
+    prepare(sql) {
+      let args = [];
+      const statement = {
+        bind(...values) { args = values; return statement; },
+        async run() {
+          assert.match(sql, /UPDATE limited_inventory_items SET price_idr=\?,collection_name=\?/);
+          row.price_idr = args[0];
+          row.collection_name = args[1];
+          return { meta: { changes: 1 } };
+        },
+        async first() { return { price_idr: row.price_idr, collection_name: row.collection_name }; }
+      };
+      return statement;
+    }
+  };
+  const saved = await saveLimitedItem({ DB: db }, { item_id: row.item_id, price_idr: 875000, collection_name: "OTHER" });
+  assert.equal(saved.collection_name, "OTHER");
+  assert.equal(row.price_idr, 875000);
+  const components = buildLimitedListingComponents([row]);
+  assert.match(components[2].components[0].content, /Belum ada item/);
+  assert.match(components[2].components[2].content, /Verified Other Item\s+2\s+Rp\. 875\.000/);
+});
