@@ -343,15 +343,15 @@ export function buildLimitedListingComponents(items, timestamp = "", ticketChann
     maximumFractionDigits: 0
   }).format(Math.max(0, Number(value) || 0));
   const formatItem = item =>
-    String(item.name || "Roblox Limited #" + item.item_id).replace(/[\\r\\n]/g, " ").slice(0, 100) +
+    String(item.name || "Roblox Limited #" + item.item_id).replace(/[\r\n]/g, " ").slice(0, 100) +
     " ➜ **Stok: " + Math.max(0, Number(item.stock) || 0) + "** ➜ " + formatPrice(item.price_idr);
   const liveItems = activeItems.filter(item => String(item.collection_name || "LIVE").toUpperCase() === "LIVE");
   const otherItems = activeItems.filter(item => String(item.collection_name || "LIVE").toUpperCase() === "OTHER");
   const collectionText = (title, collectionItems) =>
-    "**" + title + "**\\n" + (collectionItems.length
-      ? collectionItems.map(formatItem).join("\\n")
+    "**" + title + "**\n" + (collectionItems.length
+      ? collectionItems.map(formatItem).join("\n")
       : "Belum ada item.");
-  const safeTicketChannel = /^\\d{15,22}$/.test(String(ticketChannelId))
+  const safeTicketChannel = /^\d{15,22}$/.test(String(ticketChannelId))
     ? String(ticketChannelId)
     : "1585622348642394185";
 
@@ -359,9 +359,9 @@ export function buildLimitedListingComponents(items, timestamp = "", ticketChann
     { type: 10, content: "### 👑 FS STORE — PRICELIST ITEM LIMITED" },
     {
       type: 10,
-      content: "↳ Harga di bawah dapat berubah sewaktu-waktu sesuai value marketplace\\n" +
-        "↳ Harga di bawah telah di sesuaikan untuk harga market sekarang\\n" +
-        "↳ Jam Operasional: 15.00 – 22.00 WIB\\n\\n" +
+      content: "↳ Harga di bawah dapat berubah sewaktu-waktu sesuai value marketplace\n" +
+        "↳ Harga di bawah telah di sesuaikan untuk harga market sekarang\n" +
+        "↳ Jam Operasional: 15.00 – 22.00 WIB\n\n" +
         "**Last Updated: " + formatted + " (Realtime)**"
     },
     {
