@@ -269,22 +269,29 @@ export async function syncRolimonsInventory(env,{force=false}={}) {
 }
 
 export async function listLimitedInventory(env) {
-  const [items,last,status,userId,logs,retryAt,lastRequest]=await Promise.all([
+  const [items,last,status,userId,logs,retryAt,lastRequest,provider,pageCount,copyCount]=await Promise.all([
     env.DB.prepare("SELECT item_id,name,acronym,rap,value,stock,price_idr,thumbnail_url,collection_name,last_seen_at,updated_at FROM limited_inventory_items ORDER BY name COLLATE NOCASE").all(),
-    setting(env,"rolimons_inventory_last_updated_at",""),
-    setting(env,"rolimons_inventory_sync_status","not_synced"),
-    setting(env,"rolimons_user_id","3181935827"),
-    env.DB.prepare("SELECT id,status,item_count,changed_count,error_message,created_at FROM limited_inventory_sync_logs ORDER BY id DESC LIMIT 8").all(),
-    setting(env,"rolimons_inventory_retry_at","0"),
-    setting(env,"rolimons_inventory_last_request_at","0")
+    setting(env,"limited_inventory_last_updated_at",await setting(env,"rolimons_inventory_last_updated_at","")),
+    setting(env,"limited_inventory_sync_status",await setting(env,"rolimons_inventory_sync_status","not_synced")),
+    setting(env,"roblox_inventory_user_id",await setting(env,"rolimons_user_id","3181935827")),
+    env.DB.prepare("SELECT id,source,status,item_count,changed_count,error_message,created_at FROM limited_inventory_sync_logs ORDER BY id DESC LIMIT 8").all(),
+    setting(env,"limited_inventory_retry_at",await setting(env,"rolimons_inventory_retry_at","0")),
+    setting(env,"limited_inventory_last_request_at",await setting(env,"rolimons_inventory_last_request_at","0")),
+    setting(env,"limited_inventory_sync_source","roblox_open_cloud"),
+    setting(env,"limited_inventory_page_count","0"),
+    setting(env,"limited_inventory_copy_count","0")
   ]);
-  const effectiveRetryAt=await resolveInventoryRetryAt(env,Number(retryAt)||0,Number(lastRequest)||0);
   return {
     items:items.results||[],
     last_updated_at:last,
     status,
     user_id:userId,
-    retry_at:effectiveRetryAt,
+    provider,
+    auth_mode:env.ROBLOX_OPEN_CLOUD_API_KEY?"api_key":"public_unauthenticated",
+    page_count:Number(pageCount)||0,
+    copy_count:Number(copyCount)||0,
+    value_available:(items.results||[]).some(item=>Number(item.value)>0),
+    retry_at:Number(retryAt)||0,
     last_request_at:Number(lastRequest)||0,
     logs:logs.results||[]
   };
@@ -312,7 +319,7 @@ export async function publishLimitedListing(env) {
     env.DB.prepare("SELECT item_id,name,stock,price_idr,rap,value,thumbnail_url FROM limited_inventory_items WHERE stock>0 AND collection_name='LIVE' AND price_idr>0 ORDER BY name COLLATE NOCASE LIMIT 5").all(),
     env.DB.prepare("SELECT id,name,stock,price_idr,icon_data FROM products WHERE active=1 AND stock>0 ORDER BY name COLLATE NOCASE LIMIT 5").all()
   ]);
-  const timestamp=await setting(env,"rolimons_inventory_last_updated_at","");
+  const timestamp=await setting(env,"limited_inventory_last_updated_at",await setting(env,"rolimons_inventory_last_updated_at",""));
   const formatted=timestamp
     ? (()=>{const p=new Intl.DateTimeFormat("en-GB",{timeZone:"Asia/Jakarta",day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(timestamp));const v=Object.fromEntries(p.map(x=>[x.type,x.value]));return v.day+"/"+v.month+"/"+v.year+"-"+v.hour+":"+v.minute})()
     : "Belum ada sinkronisasi";

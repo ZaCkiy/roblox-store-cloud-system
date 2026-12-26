@@ -1,5 +1,6 @@
 import { verifyDiscordRequest, signSession, verifySessionCookie } from "./security.js";
-import { syncRolimonsInventory, listLimitedInventory, saveLimitedItem, publishLimitedListing } from "./rolimons.js";
+import { listLimitedInventory, saveLimitedItem, publishLimitedListing } from "./rolimons.js";
+import { syncRobloxInventory } from "./roblox-inventory.js";
 import { registerCommands, upsertDashboard, discordApi } from "./discord.js";
 import { buildDashboardEmbed, dashboardData, rupiah, syncMemberCount } from "./store.js";
 import { verifyUserPassword } from "./users.js";
@@ -62,7 +63,7 @@ async function adminApi(request, env, url) {
   }
   const session = await adminAuth(request, env);
   if (!session) return json({ error:"Sesi admin tidak valid." }, 401);
-  const ownerOnly = ["/api/rolimons/sync","/api/limited-listing/settings","/api/limited-listing/publish","/api/limited-inventory/price","/api/bot-chat/search","/api/bot-chat/send","/api/storefront/menu/publish","/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes","/api/storefront/menu/sync","/api/storefront/claim-panel/sync","/api/ui-config","/api/services","/api/payment-methods"];
+  const ownerOnly = ["/api/rolimons/sync","/api/limited-inventory/sync","/api/limited-listing/settings","/api/limited-listing/publish","/api/limited-inventory/price","/api/bot-chat/search","/api/bot-chat/send","/api/storefront/menu/publish","/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes","/api/storefront/menu/sync","/api/storefront/claim-panel/sync","/api/ui-config","/api/services","/api/payment-methods"];
   if (ownerOnly.some(path => url.pathname === path || url.pathname.startsWith(path + "/")) && !["owner","admin"].includes(session.role)) {
     return json({error:"Akses ditolak. Hanya owner/admin yang dapat mengubah konfigurasi ini."},403);
   }
@@ -83,7 +84,8 @@ async function adminApi(request, env, url) {
     if(!/^\d{1,20}$/.test(userId)) return json({error:"Rolimons User ID tidak valid."},400);
     await env.DB.batch([
       env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('limited_listing_channel_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(channel),
-      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('rolimons_user_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(userId)
+      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('rolimons_user_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(userId),
+      env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('roblox_inventory_user_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(userId)
     ]);
     return json({ok:true});
   }
@@ -91,14 +93,19 @@ async function adminApi(request, env, url) {
     try { return json(await publishLimitedListing(env)); }
     catch(error) { return json({error:error.message||"Listing Discord gagal diperbarui."},502); }
   }
-  if (url.pathname === "/api/rolimons/sync" && request.method === "POST") {
+  if ((url.pathname === "/api/rolimons/sync" || url.pathname === "/api/limited-inventory/sync") && request.method === "POST") {
     try {
-      const sync=await syncRolimonsInventory(env,{force:true});
-      const listing=await publishLimitedListing(env);
-      return json({ok:true,sync,listing});
+      const sync=await syncRobloxInventory(env,{force:true});
+      const channel=await env.DB.prepare("SELECT value FROM settings WHERE key='limited_listing_channel_id'").first();
+      let listing=null,listing_error="";
+      if(String(channel?.value||"").trim()) {
+        try { listing=await publishLimitedListing(env); }
+        catch(error) { listing_error=String(error.message||error); console.error("Limited listing publish after inventory sync failed:",error); }
+      }
+      return json({ok:true,sync,listing,listing_error});
     } catch(error) {
-      console.error("Rolimons inventory sync failed:",error);
-      return json({error:error.message||"Sinkronisasi Rolimons gagal. Stok sebelumnya tetap disimpan."},502);
+      console.error("Roblox Open Cloud inventory sync failed:",error);
+      return json({error:error.message||"Sinkronisasi Roblox Inventory gagal. Stok sebelumnya tetap disimpan."},502);
     }
   }
   if (url.pathname === "/api/bot-chat/search" && request.method === "POST") {
@@ -729,19 +736,19 @@ export default {
     ctx.waitUntil((async()=>{
       if(event.cron==="0 17 * * 1") {
         try {
-          await syncRolimonsInventory(env,{force:true});
+          await syncRobloxInventory(env,{force:true});
           await publishLimitedListing(env);
         } catch(error) {
-          console.error("Weekly Rolimons listing automation failed:",error);
+          console.error("Weekly Roblox inventory listing automation failed:",error);
         }
         return;
       }
       // Ulangi sinkronisasi yang belum sukses; cooldown dan backoff 429 tetap dipatuhi di rolimons.js.
       try {
-        const state=await env.DB.prepare("SELECT value FROM settings WHERE key='rolimons_inventory_sync_status'").first();
-        if(state?.value!=="success") await syncRolimonsInventory(env);
+        const state=await env.DB.prepare("SELECT value FROM settings WHERE key='limited_inventory_sync_status'").first();
+        if(state?.value!=="success") await syncRobloxInventory(env);
       } catch(error) {
-        console.warn("Rolimons retry pending:",error.message);
+        console.warn("Roblox inventory retry pending:",error.message);
       }
       const payload = await buildDashboardEmbed(env);
       await upsertDashboard(env,payload);
