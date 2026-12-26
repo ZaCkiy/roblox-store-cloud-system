@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildLimitedListingComponents, verifyLimitedListingComponents, publishLimitedListing, saveLimitedItem } from "../src/rolimons.js";
+import { buildLimitedListingComponents, verifyLimitedListingComponents, publishLimitedListing, saveLimitedItem, combineLimitedListingItems } from "../src/rolimons.js";
 
 test("Discord listing keeps the requested Components V2 structure and header", () => {
   const items = Array.from({ length: 13 }, (_, index) => ({
@@ -88,6 +88,10 @@ test("publishing reads price and collection from D1 and preserves both in Discor
     { item_id: "101", name: "Live Limited", stock: 3, price_idr: 125000, collection_name: "LIVE" },
     { item_id: "202", name: "Other Limited", stock: 7, price_idr: 2650000, collection_name: "OTHER" }
   ];
+  const manualRows = [
+    { id: 19, name: "Poison Horns", stock: 1, price_idr: 110000000, active: 1 },
+    { id: 20, name: "Frozen Horns", stock: 1, price_idr: 145000000, active: 1 }
+  ];
   const settings = {
     limited_listing_channel_id: "123456789012345678",
     limited_inventory_last_updated_at: "2026-12-27T00:08:33.000Z",
@@ -105,7 +109,7 @@ test("publishing reads price and collection from D1 and preserves both in Discor
       const statement = {
         bind(...values) { args = values; return statement; },
         async first() { return { value: settings[args[0]] || "" }; },
-        async all() { return { results: inventoryRows }; },
+        async all() { return { results: sql.includes("FROM products") ? manualRows : inventoryRows }; },
         async run() {
           writes.push({ sql, args });
           if (sql.includes("INSERT INTO settings")) settings[args[0]] = String(args[1]);
@@ -129,14 +133,18 @@ test("publishing reads price and collection from D1 and preserves both in Discor
   try {
     const result = await publishLimitedListing({ DB: db, DISCORD_BOT_TOKEN: "test-token" });
     assert.equal(result.ok, true);
-    assert.equal(result.item_count, 2);
+    assert.equal(result.item_count, 4);
     assert.equal(result.live_item_count, 1);
-    assert.equal(result.other_item_count, 1);
+    assert.equal(result.other_item_count, 3);
+    assert.equal(result.manual_product_count, 2);
     assert.ok(queries.some(sql => /SELECT item_id,name,stock,price_idr,collection_name FROM limited_inventory_items/.test(sql)));
+    assert.ok(queries.some(sql => /SELECT id,name,stock,price_idr,active FROM products WHERE active=1 AND stock>0/.test(sql)));
     const live = sentPayload.components[2].components[0].content;
     const other = sentPayload.components[2].components[2].content;
     assert.match(live, /Live Limited\s+3\s+Rp\. 125\.000/);
     assert.match(other, /Other Limited\s+7\s+Rp\. 2\.650\.000/);
+    assert.match(other, /Poison Horns\s+1\s+Rp\. 110\.000\.000/);
+    assert.match(other, /Frozen Horns\s+1\s+Rp\. 145\.000\.000/);
     assert.ok(writes.some(write => write.args[0] === "limited_listing_last_published_at"));
   } finally {
     globalThis.fetch = originalFetch;
@@ -194,3 +202,28 @@ test("saving an item as OTHER makes it appear in the Discord Other Collection se
   assert.match(components[2].components[0].content, /Belum ada item/);
   assert.match(components[2].components[2].content, /Verified Other Item\s+2\s+Rp\. 875\.000/);
 });
+
+test("manual products are merged into OTHER while LIVE inventory values remain unchanged", () => {
+  const liveInventory = [
+    { item_id: "live-1", name: "Roblox Live Item", stock: 4, price_idr: 15000, collection_name: "LIVE" }
+  ];
+  const manualProducts = [
+    { id: 19, name: "Poison Horns", stock: 1, price_idr: 110000000, active: 1 },
+    { id: 20, name: "Frozen Horns", stock: 1, price_idr: 145000000, active: 1 },
+    { id: 21, name: "Archived Manual", stock: 8, price_idr: 500, active: 0 },
+    { id: 22, name: "Sold Out Manual", stock: 0, price_idr: 500, active: 1 }
+  ];
+  const merged = combineLimitedListingItems(liveInventory, manualProducts);
+  assert.equal(merged.length, 3);
+  assert.deepEqual(merged[0], liveInventory[0]);
+  assert.deepEqual(merged.slice(1).map(item => [item.name, item.stock, item.price_idr, item.collection_name]), [
+    ["Poison Horns", 1, 110000000, "OTHER"],
+    ["Frozen Horns", 1, 145000000, "OTHER"]
+  ]);
+  const components = buildLimitedListingComponents(merged);
+  assert.match(components[2].components[0].content, /Roblox Live Item\s+4\s+Rp\. 15\.000/);
+  assert.doesNotMatch(components[2].components[0].content, /Poison Horns|Frozen Horns/);
+  assert.match(components[2].components[2].content, /Poison Horns\s+1\s+Rp\. 110\.000\.000/);
+  assert.match(components[2].components[2].content, /Frozen Horns\s+1\s+Rp\. 145\.000\.000/);
+});
+
