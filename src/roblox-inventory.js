@@ -122,11 +122,11 @@ async function setSetting(env, key, value) {
     .bind(key, String(value)).run();
 }
 
-async function cachedResult(env, userId, status, message = "") {
+async function cachedResult(env, userId, status, message = "", cooldown = {}) {
   const rows = await env.DB.prepare("SELECT COUNT(*) AS total FROM limited_inventory_items WHERE stock>0").first();
   const lastUpdated = await getSetting(env, "limited_inventory_last_updated_at", await getSetting(env, "rolimons_inventory_last_updated_at", ""));
   if (Number(rows?.total || 0) > 0 && lastUpdated) {
-    return { ok: true, cached: true, status, user_id: userId, last_updated_at: lastUpdated, message };
+    return { ok: true, cached: true, status, user_id: userId, last_updated_at: lastUpdated, message, ...cooldown };
   }
   throw new Error(message || "Belum ada data inventory tersimpan. Sinkronisasi belum berhasil.");
 }
@@ -139,8 +139,12 @@ export async function syncRobloxInventory(env, { force = false } = {}) {
   const retryAt = Number(await getSetting(env, "limited_inventory_retry_at", "0")) || 0;
   const lastRequest = Number(await getSetting(env, "limited_inventory_last_request_at", "0")) || 0;
   const cooldownUntil = lastRequest + REQUEST_COOLDOWN_MS;
-  if (retryAt > now) return cachedResult(env, userId, "rate_limited", "Roblox meminta jeda hingga " + new Date(retryAt).toISOString() + ". Data sebelumnya tetap dipakai.");
-  if (cooldownUntil > now) return cachedResult(env, userId, "cooldown", "Request terakhir masih dalam jeda aman. Data tersimpan tetap ditampilkan.");
+  if (retryAt > now) return cachedResult(env, userId, "rate_limited", "Roblox sedang membatasi request. Data tersimpan tetap dipakai.", {
+    retry_at: retryAt, cooldown_until: retryAt, remaining_ms: retryAt - now
+  });
+  if (cooldownUntil > now) return cachedResult(env, userId, "cooldown", "Sinkronisasi terakhir baru saja dijalankan. Data tersimpan tetap dipakai.", {
+    retry_at: 0, cooldown_until: cooldownUntil, remaining_ms: cooldownUntil - now
+  });
   await setSetting(env, "limited_inventory_last_request_at", now);
   const failures = Number(await getSetting(env, "limited_inventory_429_count", "0")) || 0;
   try {
