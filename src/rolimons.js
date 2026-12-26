@@ -351,12 +351,9 @@ export function buildLimitedListingComponents(items, timestamp = "") {
       components: [
         { type: 10, content: "**LIMITED INVENTORY " + (Math.floor(offset / 8) + 1) + "**" },
         ...pageItems.map(item => ({
-          type: 9,
-          components: [{
-            type: 10,
-            content: String(item.name || "Roblox Limited #" + item.item_id).replace(/[\r\n]/g, " ").slice(0, 100) +
-              "  |  **Stok: " + Math.max(0, Number(item.stock) || 0) + "**"
-          }]
+          type: 10,
+          content: String(item.name || "Roblox Limited #" + item.item_id).replace(/[\r\n]/g, " ").slice(0, 100) +
+            "  |  **Stok: " + Math.max(0, Number(item.stock) || 0) + "**"
         }))
       ]
     });

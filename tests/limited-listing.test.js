@@ -12,7 +12,12 @@ test("Discord listing publishes every positive-stock item as name and stock", ()
     assert.match(serialized, new RegExp(item.name));
     assert.match(serialized, new RegExp("Stok: " + item.stock));
   }
-  assert.equal(components.filter(component => component.type === 17).length, 2);
+  const containers = components.filter(component => component.type === 17);
+  assert.equal(containers.length, 2);
+  assert.ok(containers.every(container => container.components.length <= 10));
+  assert.ok(containers.every(container => container.components.slice(1).every(child => child.type === 10)));
+  assert.doesNotMatch(serialized, /"type":9/);
+  assert.ok(components.length <= 40);
   assert.match(serialized, /Last Updated/);
 });
 
