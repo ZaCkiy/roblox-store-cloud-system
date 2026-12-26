@@ -1,0 +1,1 @@
+ALTER TABLE storefront_tickets ADD COLUMN proof_message_id TEXT NOT NULL DEFAULT '';
