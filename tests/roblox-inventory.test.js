@@ -102,5 +102,5 @@ test("reports Roblox request cooldown with a precise remaining countdown", () =>
   assert.deepEqual(getRobloxCooldown(95000, 130000, now), {
     cooldown_status: "rate_limited", cooldown_until: 130000, remaining_ms: 30000
   });
-  assert.equal(getRobloxCooldown(0, 0, now).status, "ready");
+  assert.equal(getRobloxCooldown(0, 0, now).cooldown_status, "ready");
 });
