@@ -287,6 +287,7 @@ export async function listLimitedInventory(env) {
     status,
     user_id:userId,
     provider,
+    auth_mode:env.ROBLOX_OPEN_CLOUD_API_KEY?"api_key":"public_unauthenticated",
     page_count:Number(pageCount)||0,
     copy_count:Number(copyCount)||0,
     value_available:(items.results||[]).some(item=>Number(item.value)>0),
