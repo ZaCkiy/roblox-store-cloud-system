@@ -318,7 +318,7 @@ export function extractDiscordComponentText(components) {
     }
   };
   visit(components);
-  return text.join("\\n");
+  return text.join("\n");
 }
 
 export function isLimitedListingStale(lastUpdatedAt, lastPublishedAt) {
@@ -402,7 +402,7 @@ export async function publishLimitedListing(env) {
   const verifiedMessage = await discordApi("/channels/" + channel + "/messages/" + message.id, env.DISCORD_BOT_TOKEN);
   const verifiedText = extractDiscordComponentText(verifiedMessage.components || []);
   const missing = items.filter(item => {
-    const name = String(item.name || "Roblox Limited #" + item.item_id).replace(/[\\r\\n]/g, " ").slice(0, 100);
+    const name = String(item.name || "Roblox Limited #" + item.item_id).replace(/[\r\n]/g, " ").slice(0, 100);
     const stock = "Stok: " + Math.max(0, Number(item.stock) || 0);
     return !verifiedText.includes(name) || !verifiedText.includes(stock);
   });
