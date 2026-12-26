@@ -309,6 +309,18 @@ export async function saveLimitedItem(env,body) {
   return {ok:true};
 }
 
+export function extractDiscordComponentText(components) {
+  const text = [];
+  const visit = nodes => {
+    for (const node of nodes || []) {
+      if (typeof node?.content === "string") text.push(node.content);
+      if (Array.isArray(node?.components)) visit(node.components);
+    }
+  };
+  visit(components);
+  return text.join("\\n");
+}
+
 export function isLimitedListingStale(lastUpdatedAt, lastPublishedAt) {
   const lastUpdated = Date.parse(lastUpdatedAt || "") || 0;
   const lastPublished = Date.parse(lastPublishedAt || "") || 0;
@@ -387,6 +399,17 @@ export async function publishLimitedListing(env) {
     method: "POST", body: JSON.stringify(payload)
   });
   if (!message?.id) throw new Error("Discord tidak mengembalikan Message ID setelah menerima listing.");
+  const verifiedMessage = await discordApi("/channels/" + channel + "/messages/" + message.id, env.DISCORD_BOT_TOKEN);
+  const verifiedText = extractDiscordComponentText(verifiedMessage.components || []);
+  const missing = items.filter(item => {
+    const name = String(item.name || "Roblox Limited #" + item.item_id).replace(/[\\r\\n]/g, " ").slice(0, 100);
+    const stock = "Stok: " + Math.max(0, Number(item.stock) || 0);
+    return !verifiedText.includes(name) || !verifiedText.includes(stock);
+  });
+  if (missing.length) {
+    throw new Error("Discord menerima Message ID tetapi verifikasi nama/stok belum cocok untuk " +
+      missing.length + " item. Listing belum ditandai berhasil agar bisa dicoba ulang.");
+  }
   const now = new Date().toISOString();
   await Promise.all([
     setSetting(env, "limited_listing_message_id", message.id),
