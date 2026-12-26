@@ -309,6 +309,12 @@ export async function saveLimitedItem(env,body) {
   return {ok:true};
 }
 
+export function isLimitedListingStale(lastUpdatedAt, lastPublishedAt) {
+  const lastUpdated = Date.parse(lastUpdatedAt || "") || 0;
+  const lastPublished = Date.parse(lastPublishedAt || "") || 0;
+  return lastUpdated > 0 && lastPublished < lastUpdated;
+}
+
 export function buildLimitedListingComponents(items, timestamp = "") {
   const formatted = timestamp
     ? (() => {
