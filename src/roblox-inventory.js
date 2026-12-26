@@ -22,7 +22,7 @@ export function getRobloxCooldown(lastRequestAt = 0, retryAt = 0, now = Date.now
   const retry = Math.max(0, Number(retryAt) || 0);
   const safeUntil = Math.max(retry, (Number(lastRequestAt) || 0) + REQUEST_COOLDOWN_MS);
   return {
-    status: retry > now ? "rate_limited" : safeUntil > now ? "cooldown" : "ready",
+    cooldown_status: retry > now ? "rate_limited" : safeUntil > now ? "cooldown" : "ready",
     cooldown_until: safeUntil,
     remaining_ms: Math.max(0, safeUntil - now)
   };
@@ -149,10 +149,10 @@ export async function syncRobloxInventory(env, { force = false } = {}) {
   const retryAt = Number(await getSetting(env, "limited_inventory_retry_at", "0")) || 0;
   const lastRequest = Number(await getSetting(env, "limited_inventory_last_request_at", "0")) || 0;
   const cooldown = getRobloxCooldown(lastRequest, retryAt, now);
-  if (cooldown.status === "rate_limited") return cachedResult(env, userId, "rate_limited", "Roblox sedang membatasi request. Data tersimpan tetap dipakai.", {
+  if (cooldown.cooldown_status === "rate_limited") return cachedResult(env, userId, "rate_limited", "Roblox sedang membatasi request. Data tersimpan tetap dipakai.", {
     retry_at: retryAt, ...cooldown
   });
-  if (cooldown.status === "cooldown") return cachedResult(env, userId, "cooldown", "Sinkronisasi terakhir baru saja dijalankan. Data tersimpan tetap dipakai.", {
+  if (cooldown.cooldown_status === "cooldown") return cachedResult(env, userId, "cooldown", "Sinkronisasi terakhir baru saja dijalankan. Data tersimpan tetap dipakai.", {
     retry_at: 0, ...cooldown
   });
   await setSetting(env, "limited_inventory_last_request_at", now);
