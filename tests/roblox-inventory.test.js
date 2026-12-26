@@ -3,8 +3,25 @@ import assert from "node:assert/strict";
 import {
   normalizeRobloxCollectibles,
   fetchRobloxCollectibles,
-  calculateRobloxBackoff
+  calculateRobloxBackoff,
+  countChangedInventoryItems
 } from "../src/roblox-inventory.js";
+
+test("counts changed, new, and removed inventory rows without undefined identifiers", () => {
+  const existing = [
+    { item_id: "1", stock: 2 },
+    { item_id: "2", stock: 1 },
+    { item_id: "3", stock: 4 }
+  ];
+  const next = [
+    { item_id: "1", stock: 3 },
+    { item_id: "2", stock: 1 },
+    { item_id: "4", stock: 2 }
+  ];
+  assert.equal(countChangedInventoryItems(existing, next), 3);
+  assert.equal(countChangedInventoryItems([], next), 3);
+  assert.equal(countChangedInventoryItems(existing, existing), 0);
+});
 
 test("groups every collectible copy by assetId and counts distinct copies", () => {
   const result = normalizeRobloxCollectibles({ data: [
