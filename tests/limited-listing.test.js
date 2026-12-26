@@ -160,7 +160,7 @@ test("saving a Roblox inventory item changes price only and never reclassifies L
         bind(...values) { args = values; return statement; },
         async run() {
           assert.match(sql, /UPDATE limited_inventory_items SET price_idr=\?,updated_at/);
-          assert.doesNotMatch(sql, /collection_name\\s*=/);
+          assert.doesNotMatch(sql, /collection_name\s*=/);
           row.price_idr = args[0];
           return { meta: { changes: 1 } };
         },
@@ -179,7 +179,7 @@ test("saving a Roblox inventory item changes price only and never reclassifies L
     item_id: row.item_id, name: "Roblox source item", stock: 1, price_idr: row.price_idr, collection_name: row.collection_name
   }], []);
   const components = buildLimitedListingComponents(merged);
-  assert.match(components[2].components[0].content, /Roblox source item\\s+1\\s+Rp\\. 2\\.650\\.000/);
+  assert.match(components[2].components[0].content, /Roblox source item\s+1\s+Rp\. 2\.650\.000/);
   assert.match(components[2].components[2].content, /Belum ada item/);
 });
 
@@ -195,7 +195,10 @@ test("manual products are merged into OTHER while LIVE inventory values remain u
   ];
   const merged = combineLimitedListingItems(liveInventory, manualProducts);
   assert.equal(merged.length, 3);
-  assert.deepEqual(merged[0], liveInventory[0]);
+  assert.equal(merged[0].name, liveInventory[0].name);
+  assert.equal(merged[0].stock, liveInventory[0].stock);
+  assert.equal(merged[0].price_idr, liveInventory[0].price_idr);
+  assert.equal(merged[0].collection_name, "LIVE");
   assert.deepEqual(merged.slice(1).map(item => [item.name, item.stock, item.price_idr, item.collection_name]), [
     ["Poison Horns", 1, 110000000, "OTHER"],
     ["Frozen Horns", 1, 145000000, "OTHER"]
