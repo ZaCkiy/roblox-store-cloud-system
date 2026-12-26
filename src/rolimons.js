@@ -347,6 +347,24 @@ export function isLimitedListingStale(lastUpdatedAt, lastPublishedAt) {
   return lastUpdated > 0 && lastPublished < lastUpdated;
 }
 
+export function combineLimitedListingItems(inventoryItems = [], manualProducts = []) {
+  const inventory = (inventoryItems || []).map(item => ({
+    ...item,
+    collection_name: String(item.collection_name || "LIVE").toUpperCase() === "OTHER" ? "OTHER" : "LIVE"
+  }));
+  const manual = (manualProducts || [])
+    .filter(product => Number(product.active) === 1 && Number(product.stock) > 0)
+    .map(product => ({
+      item_id: "manual-" + String(product.id),
+      name: String(product.name || "Manual Product"),
+      stock: Number(product.stock) || 0,
+      price_idr: Number(product.price_idr) || 0,
+      collection_name: "OTHER",
+      source: "manual"
+    }));
+  return [...inventory, ...manual];
+}
+
 export function buildLimitedListingComponents(items, timestamp = "", ticketChannelId = "1585622348642394185") {
   const formatted = timestamp
     ? (() => {
@@ -414,11 +432,14 @@ export async function publishLimitedListing(env) {
   const channel = String(await setting(env, "limited_listing_channel_id", "")).trim();
   if (!/^\d{15,22}$/.test(channel)) throw new Error("Limited Listing Channel ID belum dikonfigurasi di Beranda.");
   if (!env.DISCORD_BOT_TOKEN) throw new Error("DISCORD_BOT_TOKEN belum dikonfigurasi.");
-  const [rows, timestamp] = await Promise.all([
+  const [rows, manualRows, timestamp] = await Promise.all([
     env.DB.prepare("SELECT item_id,name,stock,price_idr,collection_name FROM limited_inventory_items WHERE stock>0 ORDER BY name COLLATE NOCASE").all(),
+    env.DB.prepare("SELECT id,name,stock,price_idr,active FROM products WHERE active=1 AND stock>0 ORDER BY name COLLATE NOCASE").all(),
     setting(env, "limited_inventory_last_updated_at", await setting(env, "rolimons_inventory_last_updated_at", ""))
   ]);
-  const items = rows.results || [];
+  const inventoryItems = rows.results || [];
+  const manualProducts = manualRows.results || [];
+  const items = combineLimitedListingItems(inventoryItems, manualProducts);
   const ticketChannelId = await setting(env, "ticket_channel_id", "1585622348642394185");
   const components = buildLimitedListingComponents(items, timestamp, ticketChannelId);
   const payload = { flags: 32768, allowed_mentions: { parse: [] }, components };
@@ -457,7 +478,8 @@ export async function publishLimitedListing(env) {
   return {
     ok: true, message_id: message.id, channel_id: channel, last_updated_at: timestamp,
     item_count: items.length, copy_count: items.reduce((sum, item) => sum + Number(item.stock || 0), 0),
-    live_item_count: items.filter(item => String(item.collection_name || "LIVE").toUpperCase() === "LIVE").length,
-    other_item_count: items.filter(item => String(item.collection_name || "LIVE").toUpperCase() === "OTHER").length
+    live_item_count: items.filter(item => item.source !== "manual" && String(item.collection_name || "LIVE").toUpperCase() === "LIVE").length,
+    other_item_count: items.filter(item => String(item.collection_name || "LIVE").toUpperCase() === "OTHER").length,
+    manual_product_count: manualProducts.length
   };
 }
