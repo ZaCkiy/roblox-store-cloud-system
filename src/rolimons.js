@@ -98,6 +98,17 @@ export function getInventoryMap(payload) {
   if(payload?.success===false) throw new Error(String(payload?.message||"Rolimons gagal membaca inventory."));
   return map;
 }
+ 
+export function normalizePlayerInventory(payload) {
+  const map=getInventoryMap(payload);
+  return Object.entries(map)
+    .filter(([itemId])=>/^\d+$/.test(String(itemId)))
+    .map(([itemId,owned])=>({
+      item_id:String(itemId),
+      stock:Array.isArray(owned)?owned.length:Math.max(0,Number(owned)||0)
+    }))
+    .filter(item=>item.stock>0);
+}
 
 export async function syncRolimonsInventory(env,{force=false}={}) {
   const userId=String(await setting(env,"rolimons_user_id","3181935827")).trim();
@@ -115,15 +126,7 @@ export async function syncRolimonsInventory(env,{force=false}={}) {
       fetchRolimonsJson(ROLIMONS_BASE+"/players/v1/playerassets/"+userId)
     ]);
     if(player?.privacy_enabled===true) throw new Error("Inventory Rolimons bersifat private. Tidak ada stok yang diubah.");
-    const inventory=getInventoryMap(assets);
-    const owned=[];
-    for(const [rawId,uaids] of Object.entries(inventory)) {
-      const itemId=String(rawId);
-      if(!/^\d+$/.test(itemId)) continue;
-      const stock=Array.isArray(uaids)?uaids.length:(Number.isFinite(Number(uaids))?Number(uaids):0);
-      if(stock<1) continue;
-      owned.push({item_id:itemId,stock});
-    }
+    const owned=normalizePlayerInventory(assets);
 
     const catalog=await refreshCatalog(env,false);
     const ids=owned.map(x=>x.item_id);
@@ -203,7 +206,7 @@ export async function publishLimitedListing(env) {
   if(!/^\d{15,22}$/.test(channel)) throw new Error("Limited Listing Channel ID belum dikonfigurasi di Beranda.");
   if(!env.DISCORD_BOT_TOKEN) throw new Error("DISCORD_BOT_TOKEN belum dikonfigurasi.");
   const channelForOrders=String(await setting(env,"ticket_channel_id","")).trim();
-  const publicOrigin=String(env.STORE_PUBLIC_ORIGIN||"https://roblox-store-cloud-system.mohmuzaki16.workers.dev").replace(/\\/$/,"");
+  const publicOrigin=String(env.STORE_PUBLIC_ORIGIN||"https://roblox-store-cloud-system.mohmuzaki16.workers.dev").replace(/\/+$/, "");
   const [live,other]=await Promise.all([
     env.DB.prepare("SELECT item_id,name,stock,price_idr,rap,value,thumbnail_url FROM limited_inventory_items WHERE stock>0 AND collection_name='LIVE' AND price_idr>0 ORDER BY name COLLATE NOCASE LIMIT 5").all(),
     env.DB.prepare("SELECT id,name,stock,price_idr,icon_data FROM products WHERE active=1 AND stock>0 ORDER BY name COLLATE NOCASE LIMIT 5").all()
@@ -228,7 +231,7 @@ export async function publishLimitedListing(env) {
       const thumb=kind==="manual"
         ? (item.icon_data?publicOrigin+"/media/products/"+item.id:"")
         : String(item.thumbnail_url||"");
-      if(/^https:\\/\\//i.test(thumb)) section.accessory={type:11,media:{url:thumb}};
+      if(thumb.startsWith("https://")) section.accessory={type:11,media:{url:thumb}};
       children.push(section);
     }
     if(items.length) {
