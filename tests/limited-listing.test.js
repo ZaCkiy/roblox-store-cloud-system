@@ -96,11 +96,11 @@ test("publishing reads price and collection from D1 and preserves both in Discor
     limited_listing_message_id: ""
   };
   const writes = [];
-  let selectedSql = "";
+  const queries = [];
   let sentPayload;
   const db = {
     prepare(sql) {
-      selectedSql = sql;
+      queries.push(sql);
       let args = [];
       const statement = {
         bind(...values) { args = values; return statement; },
@@ -109,7 +109,7 @@ test("publishing reads price and collection from D1 and preserves both in Discor
         async run() {
           writes.push({ sql, args });
           if (sql.includes("INSERT INTO settings")) settings[args[0]] = String(args[1]);
-          return { meta: { changes: 1 }; }
+          return { meta: { changes: 1 } };
         }
       };
       return statement;
@@ -130,7 +130,7 @@ test("publishing reads price and collection from D1 and preserves both in Discor
     const result = await publishLimitedListing({ DB: db, DISCORD_BOT_TOKEN: "test-token" });
     assert.equal(result.ok, true);
     assert.equal(result.item_count, 2);
-    assert.match(selectedSql, /price_idr,collection_name/);
+    assert.ok(queries.some(sql => /SELECT item_id,name,stock,price_idr,collection_name FROM limited_inventory_items/.test(sql)));
     const live = sentPayload.components[2].components[0].content;
     const other = sentPayload.components[2].components[2].content;
     assert.match(live, /Live Limited\s+3\s+Rp\. 125\.000/);
