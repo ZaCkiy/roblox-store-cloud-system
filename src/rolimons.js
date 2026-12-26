@@ -243,14 +243,24 @@ export async function syncRolimonsInventory(env,{force=false}={}) {
 }
 
 export async function listLimitedInventory(env) {
-  const [items,last,status,userId,logs]=await Promise.all([
+  const [items,last,status,userId,logs,retryAt,lastRequest]=await Promise.all([
     env.DB.prepare("SELECT item_id,name,acronym,rap,value,stock,price_idr,thumbnail_url,collection_name,last_seen_at,updated_at FROM limited_inventory_items ORDER BY name COLLATE NOCASE").all(),
     setting(env,"rolimons_inventory_last_updated_at",""),
     setting(env,"rolimons_inventory_sync_status","not_synced"),
     setting(env,"rolimons_user_id","3181935827"),
-    env.DB.prepare("SELECT id,status,item_count,changed_count,error_message,created_at FROM limited_inventory_sync_logs ORDER BY id DESC LIMIT 8").all()
+    env.DB.prepare("SELECT id,status,item_count,changed_count,error_message,created_at FROM limited_inventory_sync_logs ORDER BY id DESC LIMIT 8").all(),
+    setting(env,"rolimons_inventory_retry_at","0"),
+    setting(env,"rolimons_inventory_last_request_at","0")
   ]);
-  return {items:items.results||[],last_updated_at:last,status,user_id:userId,logs:logs.results||[]};
+  return {
+    items:items.results||[],
+    last_updated_at:last,
+    status,
+    user_id:userId,
+    retry_at:Number(retryAt)||0,
+    last_request_at:Number(lastRequest)||0,
+    logs:logs.results||[]
+  };
 }
 
 export async function saveLimitedItem(env,body) {

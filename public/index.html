@@ -122,6 +122,17 @@ function renderLimitedInventory(data){
  const items=Array.isArray(data?.items)?data.items:[];
  const last=formatJakartaTime(data?.last_updated_at);
  $("rolimonsLastUpdated").textContent=last+" WIB";$("limitedInventoryLastUpdated").textContent="Last Updated: "+last+" WIB";
+ if(data?.status==="rate_limited"){
+  const retry=Number(data.retry_at||0);
+  const retryText=retry>0?new Intl.DateTimeFormat("id-ID",{timeZone:"Asia/Jakarta",dateStyle:"short",timeStyle:"short"}).format(new Date(retry))+" WIB":"setelah jeda cooldown";
+  $("rolimonsSyncStatus").textContent="Rolimons sedang membatasi request (HTTP 429). Data inventory terakhir dipertahankan. Coba lagi setelah "+retryText+".";
+ }else if(data?.status==="failed"){
+  $("rolimonsSyncStatus").textContent="Sinkronisasi terakhir gagal. Data inventory yang tersimpan tidak dihapus. Periksa log sinkronisasi lalu coba lagi setelah cooldown.";
+ }else if(data?.status==="success"){
+  $("rolimonsSyncStatus").textContent="Inventory tersimpan. "+items.filter(item=>Number(item.stock)>0).length+" item memiliki stok.";
+ }else{
+  $("rolimonsSyncStatus").textContent="Belum ada sinkronisasi inventory yang berhasil.";
+ }
  $("limitedInventoryList").innerHTML=items.map(item=>'<article class="inventory-item"><div class="inventory-thumb">'+(item.thumbnail_url?'<img loading="lazy" src="'+esc(item.thumbnail_url)+'" alt="'+esc(item.name)+'">':'<div class="inventory-placeholder">▧</div>')+'</div><div class="inventory-info"><div class="inventory-name">'+esc(item.name)+'</div><div class="inventory-meta">Item ID '+esc(item.item_id)+' · Stock: <b>'+Number(item.stock||0)+'</b></div><div class="inventory-meta">RAP: '+Number(item.rap||0).toLocaleString("id-ID")+' · Value: '+Number(item.value||0).toLocaleString("id-ID")+'</div><div class="inventory-edit"><label class="label" for="limited_price_'+item.item_id+'">Harga jual (Rp)</label><input id="limited_price_'+item.item_id+'" type="number" min="0" step="1" value="'+Number(item.price_idr||0)+'" placeholder="Harga jual"><label class="label" for="limited_collection_'+item.item_id+'">Collection</label><select id="limited_collection_'+item.item_id+'"><option value="LIVE" '+(item.collection_name==="LIVE"?"selected":"")+'>Live Collection</option><option value="OTHER" '+(item.collection_name==="OTHER"?"selected":"")+'>Other Collection</option></select><button class="secondary" onclick="saveLimitedItem(\''+item.item_id+'\')">Simpan Harga</button></div></div></article>').join("")||'<div class="empty-state">Inventory belum tersedia. Tekan Update Now untuk mengambil data dari Rolimons.</div>';
 }
 function renderManualProducts(products){
@@ -144,11 +155,34 @@ async function publishLimitedListing(){
  finally{if(button?.tagName==="BUTTON"){button.disabled=false;button.textContent=button.dataset.originalText||"Terbitkan / Update Listing Discord";delete button.dataset.originalText}}
 }
 async function updateRolimonsNow(){
- const buttons=[...document.querySelectorAll('button[onclick="updateRolimonsNow()"]')];buttons.forEach(button=>{button.disabled=true;button.textContent="Syncing..."});
+ const buttons=[...document.querySelectorAll('button[onclick="updateRolimonsNow()"]')];
+ buttons.forEach(button=>{button.disabled=true;button.textContent="Syncing..."});
  $("rolimonsSyncStatus").textContent="Mengambil inventory dari Rolimons...";
- try{await saveLimitedListingSettings();const result=await api("/api/rolimons/sync","POST",{});$("rolimonsSyncStatus").textContent="Sinkronisasi berhasil. "+Number(result.sync?.item_count||0)+" item ditemukan. Listing Discord diperbarui.";await load();msg("Inventory Rolimons berhasil disinkronkan.")}
- catch(error){$("rolimonsSyncStatus").textContent=error.message;msg(error.message)}
- finally{buttons.forEach(button=>{button.disabled=false;button.textContent="Update Now"})}
+ try{
+  await saveLimitedListingSettings();
+  const result=await api("/api/rolimons/sync","POST",{});
+  await load();
+  const sync=result.sync||{};
+  const items=Array.isArray(state.rolimonsInventory?.items)?state.rolimonsInventory.items:[];
+  const count=items.filter(item=>Number(item.stock)>0).length;
+  if(sync.rate_limited){
+   $("rolimonsSyncStatus").textContent="Rolimons sedang membatasi request. Data cache terakhir dipakai. "+count+" item tersimpan. Last Updated: "+formatJakartaTime(sync.last_updated_at||state.rolimonsInventory?.last_updated_at)+" WIB.";
+   msg("Rolimons membatasi request. Data cache dipertahankan.");
+  }else if(sync.cached){
+   $("rolimonsSyncStatus").textContent="Menggunakan inventory cache, tidak mengirim request baru ke Rolimons. "+count+" item tersimpan. Last Updated: "+formatJakartaTime(sync.last_updated_at||state.rolimonsInventory?.last_updated_at)+" WIB.";
+   msg("Inventory cache dimuat. Tidak ada request baru ke Rolimons.");
+  }else{
+   const synced=Number(sync.item_count??count);
+   $("rolimonsSyncStatus").textContent="Sinkronisasi berhasil. "+synced+" item ditemukan. Listing Discord diperbarui.";
+   msg("Inventory Rolimons berhasil disinkronkan.");
+  }
+ }catch(error){
+  try{await load()}catch{}
+  $("rolimonsSyncStatus").textContent=error.message;
+  msg(error.message);
+ }finally{
+  buttons.forEach(button=>{button.disabled=false;button.textContent="Update Now"});
+ }
 }
 function resetManualProduct(){
  ["manual_id","manual_name","manual_price","manual_stock"].forEach(id=>$(id).value="");
