@@ -300,17 +300,17 @@ export async function listLimitedInventory(env) {
 export async function saveLimitedItem(env,body) {
   const itemId=String(body.item_id||"").trim();
   const price=Number(body.price_idr);
-  const collection=String(body.collection_name||"LIVE").toUpperCase();
-  if(!/^\d+$/.test(itemId)||!Number.isSafeInteger(price)||price<0||price>100000000000||!["LIVE","OTHER"].includes(collection)) {
-    throw new Error("Item ID, harga, atau collection tidak valid.");
+  if(!/^\d+$/.test(itemId)||!Number.isSafeInteger(price)||price<0||price>100000000000) {
+    throw new Error("Item ID atau harga tidak valid.");
   }
-  const result=await env.DB.prepare("UPDATE limited_inventory_items SET price_idr=?,collection_name=?,updated_at=CURRENT_TIMESTAMP WHERE item_id=?").bind(price,collection,itemId).run();
+  // Only the store selling price is editable here. LIVE source, name and stock remain Roblox-owned.
+  const result=await env.DB.prepare("UPDATE limited_inventory_items SET price_idr=?,updated_at=CURRENT_TIMESTAMP WHERE item_id=?").bind(price,itemId).run();
   if(!Number(result.meta?.changes||0)) throw new Error("Item inventory tidak ditemukan. Jalankan Update Now terlebih dahulu.");
-  const saved=await env.DB.prepare("SELECT price_idr,collection_name FROM limited_inventory_items WHERE item_id=?").bind(itemId).first();
-  if(!saved || Number(saved.price_idr)!==price || String(saved.collection_name||"").toUpperCase()!==collection) {
-    throw new Error("Verifikasi penyimpanan harga/collection gagal. Data belum boleh dipublikasikan.");
+  const saved=await env.DB.prepare("SELECT price_idr FROM limited_inventory_items WHERE item_id=?").bind(itemId).first();
+  if(!saved || Number(saved.price_idr)!==price) {
+    throw new Error("Verifikasi penyimpanan harga gagal. Data belum boleh dipublikasikan.");
   }
-  return {ok:true,item_id:itemId,price_idr:price,collection_name:collection};
+  return {ok:true,item_id:itemId,price_idr:price,collection_name:"LIVE"};
 }
 
 export function extractDiscordComponentText(components) {
@@ -350,7 +350,9 @@ export function isLimitedListingStale(lastUpdatedAt, lastPublishedAt) {
 export function combineLimitedListingItems(inventoryItems = [], manualProducts = []) {
   const inventory = (inventoryItems || []).map(item => ({
     ...item,
-    collection_name: String(item.collection_name || "LIVE").toUpperCase() === "OTHER" ? "OTHER" : "LIVE"
+    // Roblox Inventory API is the source of truth for LIVE; never reclassify these rows as OTHER.
+    collection_name: "LIVE",
+    source: "roblox_inventory"
   }));
   const manual = (manualProducts || [])
     .filter(product => Number(product.active) === 1 && Number(product.stock) > 0)
