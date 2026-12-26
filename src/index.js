@@ -318,7 +318,10 @@ async function adminApi(request, env, url) {
     if (!Number.isSafeInteger(id) || id < 1) return json({error:"ID produk tidak valid."},400);
     const result = await env.DB.prepare("UPDATE products SET active=0 WHERE id=?").bind(id).run();
     if (!result.meta.changes) return json({error:"Produk tidak ditemukan."},404);
-    return json({ok:true,archived:true});
+    let listing=null,listing_error="";
+    try { listing=await publishLimitedListing(env); }
+    catch(error) { listing_error=String(error.message||error); console.error("Limited listing publish after manual product archive failed:",error); }
+    return json({ok:true,archived:true,listing,listing_error});
   }
   if (url.pathname === "/api/products" && request.method === "POST") {
     const b = await request.json();
@@ -327,19 +330,23 @@ async function adminApi(request, env, url) {
     if (b.id !== undefined && b.id !== "" && (!Number.isSafeInteger(Number(b.id)) || Number(b.id)<1)) return json({error:"ID produk tidak valid."},400);
     const icon = String(b.icon_data || "");
     if (icon && (!/^data:image\/(png|jpeg|webp|gif);base64,/.test(icon) || icon.length > 180000)) return json({error:"Icon harus berupa PNG/JPG/WEBP/GIF dan maksimal sekitar 130 KB."},400);
+    const manualCollection="OTHER";
     if (b.id) {
       if (icon) {
         await env.DB.prepare("UPDATE products SET name=?,category=?,price_idr=?,stock=?,active=?,icon_data=?,discount_percent=? WHERE id=?")
-          .bind(productName,String(b.category||"Robux").slice(0,40),price,stock,b.active===false?0:1,icon,discountPercent,Number(b.id)).run();
+          .bind(productName,manualCollection,price,stock,b.active===false?0:1,icon,discountPercent,Number(b.id)).run();
       } else {
         await env.DB.prepare("UPDATE products SET name=?,category=?,price_idr=?,stock=?,active=?,discount_percent=? WHERE id=?")
-          .bind(productName,String(b.category||"Robux").slice(0,40),price,stock,b.active===false?0:1,discountPercent,Number(b.id)).run();
+          .bind(productName,manualCollection,price,stock,b.active===false?0:1,discountPercent,Number(b.id)).run();
       }
     } else {
       await env.DB.prepare("INSERT INTO products(name,category,price_idr,stock,active,icon_data,discount_percent) VALUES(?,?,?,?,?,?,?) ON CONFLICT(name) DO UPDATE SET category=excluded.category,price_idr=excluded.price_idr,stock=excluded.stock,active=excluded.active,icon_data=excluded.icon_data,discount_percent=excluded.discount_percent")
-        .bind(productName,String(b.category||"Robux").slice(0,40),price,stock,b.active===false?0:1,icon,discountPercent).run();
+        .bind(productName,manualCollection,price,stock,b.active===false?0:1,icon,discountPercent).run();
     }
-    return json({ok:true});
+    let listing=null,listing_error="";
+    try { listing=await publishLimitedListing(env); }
+    catch(error) { listing_error=String(error.message||error); console.error("Limited listing publish after manual product save failed:",error); }
+    return json({ok:true,collection_name:manualCollection,listing,listing_error});
   }
   if (url.pathname === "/api/discount-codes" && request.method === "POST") {
     const b=await request.json();

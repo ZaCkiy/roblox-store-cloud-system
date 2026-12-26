@@ -300,17 +300,17 @@ export async function listLimitedInventory(env) {
 export async function saveLimitedItem(env,body) {
   const itemId=String(body.item_id||"").trim();
   const price=Number(body.price_idr);
-  const collection=String(body.collection_name||"LIVE").toUpperCase();
-  if(!/^\d+$/.test(itemId)||!Number.isSafeInteger(price)||price<0||price>100000000000||!["LIVE","OTHER"].includes(collection)) {
-    throw new Error("Item ID, harga, atau collection tidak valid.");
+  if(!/^\d+$/.test(itemId)||!Number.isSafeInteger(price)||price<0||price>100000000000) {
+    throw new Error("Item ID atau harga tidak valid.");
   }
-  const result=await env.DB.prepare("UPDATE limited_inventory_items SET price_idr=?,collection_name=?,updated_at=CURRENT_TIMESTAMP WHERE item_id=?").bind(price,collection,itemId).run();
+  // Only the store selling price is editable here. LIVE source, name and stock remain Roblox-owned.
+  const result=await env.DB.prepare("UPDATE limited_inventory_items SET price_idr=?,updated_at=CURRENT_TIMESTAMP WHERE item_id=?").bind(price,itemId).run();
   if(!Number(result.meta?.changes||0)) throw new Error("Item inventory tidak ditemukan. Jalankan Update Now terlebih dahulu.");
-  const saved=await env.DB.prepare("SELECT price_idr,collection_name FROM limited_inventory_items WHERE item_id=?").bind(itemId).first();
-  if(!saved || Number(saved.price_idr)!==price || String(saved.collection_name||"").toUpperCase()!==collection) {
-    throw new Error("Verifikasi penyimpanan harga/collection gagal. Data belum boleh dipublikasikan.");
+  const saved=await env.DB.prepare("SELECT price_idr FROM limited_inventory_items WHERE item_id=?").bind(itemId).first();
+  if(!saved || Number(saved.price_idr)!==price) {
+    throw new Error("Verifikasi penyimpanan harga gagal. Data belum boleh dipublikasikan.");
   }
-  return {ok:true,item_id:itemId,price_idr:price,collection_name:collection};
+  return {ok:true,item_id:itemId,price_idr:price,collection_name:"LIVE"};
 }
 
 export function extractDiscordComponentText(components) {
@@ -345,6 +345,26 @@ export function isLimitedListingStale(lastUpdatedAt, lastPublishedAt) {
   const lastUpdated = Date.parse(lastUpdatedAt || "") || 0;
   const lastPublished = Date.parse(lastPublishedAt || "") || 0;
   return lastUpdated > 0 && lastPublished < lastUpdated;
+}
+
+export function combineLimitedListingItems(inventoryItems = [], manualProducts = []) {
+  const inventory = (inventoryItems || []).map(item => ({
+    ...item,
+    // Roblox Inventory API is the source of truth for LIVE; never reclassify these rows as OTHER.
+    collection_name: "LIVE",
+    source: "roblox_inventory"
+  }));
+  const manual = (manualProducts || [])
+    .filter(product => Number(product.active) === 1 && Number(product.stock) > 0)
+    .map(product => ({
+      item_id: "manual-" + String(product.id),
+      name: String(product.name || "Manual Product"),
+      stock: Number(product.stock) || 0,
+      price_idr: Number(product.price_idr) || 0,
+      collection_name: "OTHER",
+      source: "manual"
+    }));
+  return [...inventory, ...manual];
 }
 
 export function buildLimitedListingComponents(items, timestamp = "", ticketChannelId = "1585622348642394185") {
@@ -414,11 +434,14 @@ export async function publishLimitedListing(env) {
   const channel = String(await setting(env, "limited_listing_channel_id", "")).trim();
   if (!/^\d{15,22}$/.test(channel)) throw new Error("Limited Listing Channel ID belum dikonfigurasi di Beranda.");
   if (!env.DISCORD_BOT_TOKEN) throw new Error("DISCORD_BOT_TOKEN belum dikonfigurasi.");
-  const [rows, timestamp] = await Promise.all([
+  const [rows, manualRows, timestamp] = await Promise.all([
     env.DB.prepare("SELECT item_id,name,stock,price_idr,collection_name FROM limited_inventory_items WHERE stock>0 ORDER BY name COLLATE NOCASE").all(),
+    env.DB.prepare("SELECT id,name,stock,price_idr,active FROM products WHERE active=1 AND stock>0 ORDER BY name COLLATE NOCASE").all(),
     setting(env, "limited_inventory_last_updated_at", await setting(env, "rolimons_inventory_last_updated_at", ""))
   ]);
-  const items = rows.results || [];
+  const inventoryItems = rows.results || [];
+  const manualProducts = manualRows.results || [];
+  const items = combineLimitedListingItems(inventoryItems, manualProducts);
   const ticketChannelId = await setting(env, "ticket_channel_id", "1585622348642394185");
   const components = buildLimitedListingComponents(items, timestamp, ticketChannelId);
   const payload = { flags: 32768, allowed_mentions: { parse: [] }, components };
@@ -457,7 +480,8 @@ export async function publishLimitedListing(env) {
   return {
     ok: true, message_id: message.id, channel_id: channel, last_updated_at: timestamp,
     item_count: items.length, copy_count: items.reduce((sum, item) => sum + Number(item.stock || 0), 0),
-    live_item_count: items.filter(item => String(item.collection_name || "LIVE").toUpperCase() === "LIVE").length,
-    other_item_count: items.filter(item => String(item.collection_name || "LIVE").toUpperCase() === "OTHER").length
+    live_item_count: items.filter(item => item.source !== "manual" && String(item.collection_name || "LIVE").toUpperCase() === "LIVE").length,
+    other_item_count: items.filter(item => String(item.collection_name || "LIVE").toUpperCase() === "OTHER").length,
+    manual_product_count: manualProducts.length
   };
 }
