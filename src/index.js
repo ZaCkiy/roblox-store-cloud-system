@@ -727,7 +727,7 @@ export default {
   },
   async scheduled(event, env, ctx) {
     ctx.waitUntil((async()=>{
-      if(event.cron==="0 17 * * 0") {
+      if(event.cron==="0 17 * * 1") {
         try {
           await syncRolimonsInventory(env,{force:true});
           await publishLimitedListing(env);
