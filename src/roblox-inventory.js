@@ -159,7 +159,7 @@ export async function syncRobloxInventory(env, { force = false } = {}) {
   const lastRequest = Number(await getSetting(env, "limited_inventory_last_request_at", "0")) || 0;
   const cooldownUntil = lastRequest + REQUEST_COOLDOWN_MS;
   if (retryAt > now) return cachedResult(env, userId, "rate_limited", "Roblox meminta jeda hingga " + new Date(retryAt).toISOString() + ". Data sebelumnya tetap dipakai.");
-  if (!force && cooldownUntil > now) return cachedResult(env, userId, "cooldown", "Request terakhir masih dalam jeda aman. Data tersimpan tetap ditampilkan.");
+  if (cooldownUntil > now) return cachedResult(env, userId, "cooldown", "Request terakhir masih dalam jeda aman. Data tersimpan tetap ditampilkan.");
   await setSetting(env, "limited_inventory_last_request_at", now);
   const failures = Number(await getSetting(env, "limited_inventory_429_count", "0")) || 0;
   try {
@@ -185,17 +185,17 @@ export async function syncRobloxInventory(env, { force = false } = {}) {
     const jsonPayload = JSON.stringify(payload);
     const upsert = env.DB.prepare(
       "INSERT INTO limited_inventory_items(item_id,name,acronym,rap,value,stock,price_idr,thumbnail_url,collection_name,last_seen_at,updated_at) " +
-      "SELECT json_extract(value,'$.item_id'),json_extract(value,'$.name'),COALESCE((SELECT acronym FROM limited_inventory_items WHERE item_id=json_extract(value,'$.item_id')),'')," +
-      "json_extract(value,'$.rap'),json_extract(value,'$.value'),json_extract(value,'$.stock')," +
-      "COALESCE((SELECT price_idr FROM limited_inventory_items WHERE item_id=json_extract(value,'$.item_id')),0),json_extract(value,'$.thumbnail_url')," +
-      "COALESCE((SELECT collection_name FROM limited_inventory_items WHERE item_id=json_extract(value,'$.item_id')),'LIVE'),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP " +
-      "FROM json_each(?) WHERE true " +
+      "SELECT json_extract(j.value,'$.item_id'),json_extract(j.value,'$.name'),COALESCE((SELECT acronym FROM limited_inventory_items WHERE item_id=json_extract(j.value,'$.item_id')),'')," +
+      "json_extract(j.value,'$.rap'),json_extract(j.value,'$.value'),json_extract(j.value,'$.stock')," +
+      "COALESCE((SELECT price_idr FROM limited_inventory_items WHERE item_id=json_extract(j.value,'$.item_id')),0),json_extract(j.value,'$.thumbnail_url')," +
+      "COALESCE((SELECT collection_name FROM limited_inventory_items WHERE item_id=json_extract(j.value,'$.item_id')),'LIVE'),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP " +
+      "FROM json_each(?) AS j WHERE true " +
       "ON CONFLICT(item_id) DO UPDATE SET name=excluded.name,rap=CASE WHEN excluded.rap>0 THEN excluded.rap ELSE limited_inventory_items.rap END," +
       "stock=excluded.stock,thumbnail_url=CASE WHEN excluded.thumbnail_url<>'' THEN excluded.thumbnail_url ELSE limited_inventory_items.thumbnail_url END," +
       "last_seen_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP"
     ).bind(jsonPayload);
     const stale = env.DB.prepare(
-      "UPDATE limited_inventory_items SET stock=0,updated_at=CURRENT_TIMESTAMP WHERE stock>0 AND item_id NOT IN (SELECT json_extract(value,'$.item_id') FROM json_each(?))"
+      "UPDATE limited_inventory_items SET stock=0,updated_at=CURRENT_TIMESTAMP WHERE stock>0 AND item_id NOT IN (SELECT json_extract(j.value,'$.item_id') FROM json_each(?) AS j)"
     ).bind(jsonPayload);
     await env.DB.batch([upsert, stale]);
     const timestamp = new Date().toISOString();
