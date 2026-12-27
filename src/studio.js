@@ -107,7 +107,14 @@ export function normalizeComponentsV2(input) {
         if (style !== 3 && (!node.custom_id || node.url != null)) throw new Error("Menu Action Item aksi wajib memiliki custom_id.");
       }
       if (type === 11 && node.size != null && ![0, 1, 2, 3, 4].includes(Number(node.size))) throw new Error("Thumbnail size harus 0 sampai 4.");
-      if (type === 12 && (!Array.isArray(node.items) || node.items.length < 1 || node.items.length > 10)) throw new Error("Media Gallery harus memiliki 1 sampai 10 items.");
+      if (type === 12) {
+        if (!Array.isArray(node.items) || node.items.length < 1 || node.items.length > 10) throw new Error("Media Gallery harus memiliki 1 sampai 10 items.");
+        for (const item of node.items) {
+          if (!item || typeof item !== "object" || !item.media || typeof item.media.url !== "string" || !item.media.url.trim()) throw new Error("Setiap gambar Media Gallery wajib memiliki URL atau hasil upload.");
+          if (item.description != null && (typeof item.description !== "string" || item.description.length > 1024)) throw new Error("Alt text Media Gallery maksimal 1.024 karakter.");
+          if (item.spoiler != null && typeof item.spoiler !== "boolean") throw new Error("Spoiler Media Gallery harus boolean.");
+        }
+      }
     }
     if (chars.value > MAX_TEXT) throw new Error("Total teks Text Display maksimal 4.000 karakter.");
   };
