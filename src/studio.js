@@ -120,15 +120,20 @@ export function normalizeComponentsV2(input) {
           assertHttpUrl(node.url, "Menu Action Item URL");
         } else if (typeof node.custom_id !== "string" || !node.custom_id.trim() || node.custom_id.length > 100 || node.url != null) throw new Error("Menu Action Item aksi wajib memiliki custom_id 1-100 karakter dan tidak boleh memiliki URL.");
       }
-      if (type === 11 && node.size != null && ![0, 1, 2, 3, 4].includes(Number(node.size))) throw new Error("Thumbnail size harus 0 sampai 4.");
+      if (type === 11) {
+        if (node.size != null && ![0, 1, 2, 3, 4].includes(Number(node.size))) throw new Error("Thumbnail size harus 0 sampai 4.");
+        assertHttpUrl(node.media?.url, "Thumbnail URL");
+      }
       if (type === 12) {
         if (!Array.isArray(node.items) || node.items.length < 1 || node.items.length > 10) throw new Error("Media Gallery harus memiliki 1 sampai 10 items.");
         for (const item of node.items) {
           if (!item || typeof item !== "object" || !item.media || typeof item.media.url !== "string" || !item.media.url.trim()) throw new Error("Setiap gambar Media Gallery wajib memiliki URL atau hasil upload.");
+          assertHttpUrl(item.media.url, "Media Gallery URL");
           if (item.description != null && (typeof item.description !== "string" || item.description.length > 1024)) throw new Error("Alt text Media Gallery maksimal 1.024 karakter.");
           if (item.spoiler != null && typeof item.spoiler !== "boolean") throw new Error("Spoiler Media Gallery harus boolean.");
         }
       }
+      if (type === 13) assertHttpUrl(node.file?.url, "File URL");
     }
     if (chars.value > MAX_TEXT) throw new Error("Total teks Text Display maksimal 4.000 karakter.");
   };
