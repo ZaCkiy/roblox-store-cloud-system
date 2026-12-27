@@ -206,6 +206,6 @@ test("Message Studio preview blocks unsafe and credential-bearing link URLs", as
   assert.equal(safePreviewHttpUrl("data:text/html,<script>alert(1)</script>"), null);
   assert.equal(safePreviewHttpUrl("https://user:pass@example.com"), null);
   assert.equal(safePreviewHttpUrl("https://example.com/path?q=robux&ref=dc"), "https://example.com/path?q=robux&ref=dc");
-  assert.match(source, /if\\(style===5&&previewUrl\\)/);
+  assert.ok(source.includes("if(style===5&&previewUrl)"));
   assert.ok(source.includes('title="URL tidak valid, gunakan http:// atau https://"'));
 });
