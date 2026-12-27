@@ -52,3 +52,15 @@
 .account-header-avatar{width:30px;height:30px;font-size:11px}
 @media(max-width:720px){.account-section{padding:16px}.account-grid{grid-template-columns:1fr}.account-wide{grid-column:auto}.account-user-form{grid-template-columns:1fr 1fr}.account-user-form button{grid-column:1/-1}.account-user-row{grid-template-columns:minmax(0,1fr) auto;gap:8px}.account-user-row .account-user-state{grid-column:2}.account-remove-user{grid-column:1/-1;justify-self:start}.account-heading{margin-top:18px}}
 @media(max-width:460px){.account-profile{align-items:flex-start;flex-wrap:wrap}.account-role{margin-left:62px}.account-section-heading{display:grid}.account-user-form{grid-template-columns:1fr}.account-user-form button{grid-column:auto}.account-header-profile{padding:6px}.account-header-profile strong{max-width:78px}}
+
+.account-profile-menu{position:relative;flex:none}
+.account-profile-menu>summary{list-style:none;cursor:pointer}
+.account-profile-menu>summary::-webkit-details-marker{display:none}
+.account-profile-menu[open]>summary{border-color:var(--accent)}
+.account-menu-chevron{font-size:15px;color:var(--muted);margin-left:2px;transition:transform .16s ease}
+.account-profile-menu[open] .account-menu-chevron{transform:rotate(180deg)}
+.account-profile-dropdown{position:absolute;z-index:40;top:calc(100% + 8px);right:0;min-width:190px;padding:6px;background:var(--panel);border:1px solid var(--line);border-radius:12px;box-shadow:0 12px 32px rgba(0,0,0,.32)}
+.account-profile-dropdown button{display:block;width:100%;padding:10px 12px;text-align:left;background:transparent;color:var(--text);border-radius:8px;font-size:12px}
+.account-profile-dropdown button:hover{background:var(--high)}
+.account-profile-dropdown button:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+.account-header-copy{display:grid;gap:2px}
