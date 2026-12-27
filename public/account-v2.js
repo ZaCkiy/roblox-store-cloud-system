@@ -24,17 +24,6 @@
   style.href = "/account-v2.css";
   document.head.append(style);
 
-  const nav = document.querySelector("nav.tabs");
-  if (nav && !document.querySelector('[data-tab="account"]')) {
-    const button = document.createElement("button");
-    button.type = "button";
-    button.className = "tab";
-    button.dataset.tab = "account";
-    button.textContent = "Account & Configuration";
-    button.addEventListener("click", () => window.tab("account"));
-    nav.append(button);
-  }
-
   const panel = document.createElement("section");
   panel.id = "panel-account";
   panel.className = "hidden account-v2";
@@ -184,10 +173,14 @@
         botToken: $("accBotToken").value,
         oauthClientSecret: $("accOAuthSecret").value
       };
+      const previousGuildId = String(config?.guildId || "");
       await request("/api/account/config", "POST", body);
       $("accBotToken").value = "";
       $("accOAuthSecret").value = "";
       await loadConfig();
+      if (previousGuildId !== String(config?.guildId || "")) {
+        document.dispatchEvent(new CustomEvent("dcstore:guild-changed", { detail: { guildId: config.guildId } }));
+      }
       showMessage("accConfigMessage", "Konfigurasi berhasil disimpan dan dienkripsi.");
     } catch (error) {
       showMessage("accConfigMessage", error.message, true);
