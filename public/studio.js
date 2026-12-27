@@ -56,7 +56,7 @@ const renderNode=n=>{
   case 12:return '<div class="v2-gallery">'+(n.items||[]).map(i=>'<img src="'+esc(i.media?.url||"")+'" alt="'+esc(i.description||"")+'">').join("")+'</div>';
   case 13:return '<div class="v2-file">▧ '+esc(n.file?.url||"Attachment")+'</div>';
   case 24:return '<details class="v2-collapse"><summary>'+esc(n.label||"Details")+'</summary>'+children+'</details>';
-  case 25:return '<div class="v2-actions">⋯ '+esc(n.placeholder||"More options")+'</div>'+children;
+  case 25:return '<div class="v2-overflow"><button class="v2-button" disabled>⋯ '+esc(n.placeholder||"More options")+'</button>'+(Array.isArray(n.groups)?n.groups.map((g,i)=>'<div class="v2-overflow-group">'+(g.label?'<small>'+esc(g.label)+'</small>':'')+(Array.isArray(g.items)?g.items.map(renderNode).join(''):'')+'</div>').join(''):'')+'</div>';
   case 18:return '<div class="v2-unknown">User Select · '+esc(n.placeholder||"Select user")+'</div>';
   case 19:return '<div class="v2-unknown">Role Select · '+esc(n.placeholder||"Select role")+'</div>';
   case 20:return '<div class="v2-unknown">Mentionable Select · '+esc(n.placeholder||"Select mentionable")+'</div>';
