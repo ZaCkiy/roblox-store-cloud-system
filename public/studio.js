@@ -105,7 +105,7 @@ const renderNode=n=>{
   case 1:return '<div class="v2-actions">'+children+'</div>';
   case 2:return '<button class="v2-button" disabled>'+esc(n.label||"Button")+'</button>';
   case 11:return '<div class="v2-thumbnail size-'+Number(n.size||0)+'">'+(n.media?.url?'<img src="'+esc(n.media.url)+'" alt="'+esc(n.description||"")+'">':'Thumbnail')+'</div>';
-  case 12:return '<div class="v2-gallery">'+(n.items||[]).map(i=>'<img loading="lazy" src="'+esc(i.media?.url||"")+'" alt="'+esc(i.description||"Media Gallery item")+'">').join("")+'</div>';
+  case 12:return '<div class="v2-gallery">'+(n.items||[]).map(i=>'<figure class="v2-gallery-item '+(i.spoiler?'is-spoiler':'')+'">'+(i.media?.url?'<img loading="lazy" src="'+esc(i.media.url)+'" alt="'+esc(i.description||"Media Gallery item")+'">':'<div class="v2-gallery-empty">Image belum ditambahkan</div>')+(i.spoiler?'<span class="v2-gallery-spoiler">SPOILER</span>':'')+'</figure>').join("")+'</div>';
   case 13:return '<div class="v2-file">▧ '+esc(n.file?.url||"Attachment")+'</div>';
   case 24:return '<div class="v2-collapse">'+(n.items||[]).map(item=>'<details '+(item.expanded?'open':'')+'><summary>'+esc(item.label||"Details")+'</summary>'+(item.description?'<p class="muted">'+esc(item.description)+'</p>':'')+(Array.isArray(item.components)?item.components.map(renderNode).join(''):'')+'</details>').join('')+'</div>';
   case 25:return '<div class="v2-overflow"><button class="v2-button" disabled>⋯ '+esc(n.placeholder||"More options")+'</button>'+(Array.isArray(n.groups)?n.groups.map(g=>'<div class="v2-overflow-group">'+(g.label?'<small>'+esc(g.label)+'</small>':'')+(Array.isArray(g.components)?g.components.map(renderNode).join(''):'')+'</div>').join(''):'')+'</div>';
@@ -133,7 +133,7 @@ const preview=()=>{
 const setPayload=p=>{$("v2Json").value=JSON.stringify(parsePayload(p),null,2);renderStructure();preview()};
 let selectedPath=[];
 const childList=n=>Number(n?.type)===24?(Array.isArray(n.items)?n.items:null):Number(n?.type)===25?(Array.isArray(n.groups)?n.groups:null):Array.isArray(n?.components)?n.components:null;
-const nodeAt=path=>{let list=parsePayload($("v2Json").value).components,node=null;for(const i of path){node=list?.[i];if(!node)return null;list=childList(node)}return node};
+const nodeAt=(path,root)=>{let list=root||parsePayload($("v2Json").value).components,node=null;for(const i of path){node=list?.[i];if(!node)return null;list=childList(node)}return node};
 const listAt=(root,path)=>{let list=root;for(const i of path.slice(0,-1)){const node=list?.[i];list=childList(node);if(!list)throw Error("Jalur komponen tidak valid.")}return list};
 const updateTree=fn=>{const p=parsePayload($("v2Json").value);fn(p);$("v2Json").value=JSON.stringify(p,null,2);renderStructure();preview()};
 const componentName=n=>n?.type==null?(n?.expanded!==undefined||n?.description!==undefined||(Array.isArray(n?.components)&&n.components.some(child=>Number(child?.type)!==26))?"Collapsible Item":"Overflow Group"):({1:"Action Row",2:"Button",3:"String Select",5:"User Select",6:"Role Select",7:"Mentionable Select",8:"Channel Select",9:"Section",10:"Text Display",11:"Thumbnail",12:"Media Gallery",13:"File",14:"Separator",17:"Container",24:"Collapsible",25:"Overflow Menu",26:"Menu Action Item"}[n.type]||"Component "+n.type);
@@ -210,7 +210,13 @@ const renderProperties=()=>{
  const host=$("v2Properties");if(!host)return;
  let n;try{n=nodeAt(selectedPath)}catch{}
  if(!n){host.innerHTML='<p class="muted">Pilih komponen pada Message Structure untuk mengedit propertinya.</p>';return}
- const fields=Object.entries(n).filter(([k])=>!["type","components","items","groups"].includes(k));
+ const heading='<div class="v2-properties-heading"><div><h4>'+esc(componentName(n))+'</h4><p class="muted">Edit properti komponen yang dipilih. Perubahan langsung tersinkron ke preview dan JSON.</p></div><span class="badge info">type '+esc(n.type??"wrapper")+'</span></div>';
+ if(Number(n.type)===12){
+  const items=Array.isArray(n.items)?n.items:[];
+  host.innerHTML=heading+'<div class="v2-gallery-editor"><div class="v2-gallery-editor-head"><b>Images</b><span class="muted">'+items.length+' / 10</span></div>'+items.map((item,index)=>'<article class="v2-gallery-edit-item"><div class="v2-gallery-edit-top"><b>Image '+(index+1)+'</b><button type="button" class="danger" data-gallery-remove="'+index+'" aria-label="Hapus gambar">Hapus</button></div>'+(item.media?.url?'<img class="v2-gallery-thumb" loading="lazy" src="'+esc(item.media.url)+'" alt="'+esc(item.description||"Preview gambar")+'">':'<div class="v2-gallery-empty">Belum ada gambar</div>')+'<label class="label">Image URL</label><input type="url" data-gallery-url="'+index+'" value="'+esc(item.media?.url||"")+'" placeholder="https://example.com/image.png"><label class="label">Upload image</label><input type="file" data-gallery-file="'+index+'" accept="image/png,image/jpeg,image/webp,image/gif"><label class="label">Description (Alt Text)</label><input type="text" maxlength="1024" data-gallery-alt="'+index+'" value="'+esc(item.description||"")+'" placeholder="Deskripsi gambar"><label class="check"><input type="checkbox" data-gallery-spoiler="'+index+'" '+(item.spoiler?'checked':'')+'><span>Spoiler</span></label></article>').join("")+'<button type="button" class="secondary" data-gallery-add '+(items.length>=10?'disabled':'')+'>＋ Add Image</button><p class="muted">Format PNG, JPG, WEBP, GIF. Maksimal 4 MB per gambar. Upload disimpan di Cloudflare D1 dan URL-nya dapat dipakai kembali.</p></div>';
+  return;
+ }
+ const fields=Object.entries(n).filter(([k])=>!["type","components","items","groups","attachments"].includes(k));
  const controls=fields.map(([k,v])=>{
   const id="v2-prop-"+k,label='<label class="label" for="'+esc(id)+'">'+esc(k.replace(/_/g," "))+'</label>',complex=v!==null&&typeof v==="object";
   if(typeof v==="boolean")return '<div class="v2-property-row">'+label+'<label class="check"><input id="'+esc(id)+'" type="checkbox" data-prop="'+esc(k)+'" data-kind="boolean" '+(v?'checked':'')+'><span>'+(v?'Aktif':'Nonaktif')+'</span></label></div>';
@@ -220,7 +226,7 @@ const renderProperties=()=>{
   const inputType=typeof v==="number"?"number":k==="url"?"url":"text";
   return '<div class="v2-property-row">'+label+'<input id="'+esc(id)+'" type="'+inputType+'" data-prop="'+esc(k)+'" data-kind="'+typeof v+'" value="'+esc(String(v??""))+'"></div>';
  }).join("");
- host.innerHTML='<div class="v2-properties-heading"><div><h4>'+esc(componentName(n))+'</h4><p class="muted">Edit properti komponen yang dipilih. Perubahan langsung tersinkron ke preview dan JSON.</p></div><span class="badge info">type '+esc(n.type??"wrapper")+'</span></div>'+(controls||'<p class="muted">Wrapper ini tidak memiliki properti tambahan.</p>');
+ host.innerHTML=heading+(controls||'<p class="muted">Wrapper ini tidak memiliki properti tambahan.</p>');
 };
 const renderStructure=()=>{
  const host=$("v2Structure");if(!host)return;
@@ -293,6 +299,35 @@ $("v2Structure").addEventListener("click",e=>{
  const key=pick?"select":up?"up":down?"down":"remove";const indices=path[key].split(".").map(Number);
  if(key==="select"){selectedPath=indices;renderStructure();return}
  updateTree(p=>{const list=listAt(p.components,indices);const i=indices.at(-1);if(key==="remove"){list.splice(i,1);selectedPath=[]}else{const j=i+(key==="up"?-1:1);[list[i],list[j]]=[list[j],list[i]];selectedPath=indices.slice(0,-1).concat(j)}});
+});
+$("v2Properties").addEventListener("click",e=>{
+ const add=e.target.closest("[data-gallery-add]"),remove=e.target.closest("[data-gallery-remove]");
+ if(!add&&!remove)return;
+ updateTree(p=>{const gallery=nodeAt(selectedPath,p.components);if(!Array.isArray(gallery.items))gallery.items=[];if(add){if(gallery.items.length<10)gallery.items.push({media:{url:""},description:"",spoiler:false})}else gallery.items.splice(Number(remove.dataset.galleryRemove),1)});
+});
+$("v2Properties").addEventListener("change",async e=>{
+ const fileIndex=e.target.dataset.galleryFile;
+ if(fileIndex!=null){
+  const file=e.target.files?.[0];if(!file)return;
+  if(!/^image\/(png|jpeg|webp|gif)$/.test(file.type)||file.size>4*1024*1024){notice("Pilih PNG, JPG, WEBP, atau GIF maksimal 4 MB.");e.target.value="";return}
+  const reader=new FileReader();
+  reader.onload=async()=>{
+   try{
+    const data=String(reader.result||"").split(",")[1]||"";
+    const uploaded=await api({action:"upload",mime:file.type,file_name:file.name,data_base64:data});
+    updateTree(p=>{const item=nodeAt(selectedPath,p.components).items[Number(fileIndex)];item.media={url:uploaded.url}});
+    notice("Gambar berhasil diunggah.");
+   }catch(error){notice("Upload gagal: "+error.message)}
+  };
+  reader.onerror=()=>notice("Browser gagal membaca file gambar.");
+  reader.readAsDataURL(file);return;
+ }
+ const urlIndex=e.target.dataset.galleryUrl,altIndex=e.target.dataset.galleryAlt,spoilerIndex=e.target.dataset.gallerySpoiler;
+ if(urlIndex!=null||altIndex!=null||spoilerIndex!=null){
+  const index=Number(urlIndex??altIndex??spoilerIndex);
+  updateTree(p=>{const item=nodeAt(selectedPath,p.components).items[index];if(urlIndex!=null)item.media={url:e.target.value.trim()};if(altIndex!=null)item.description=e.target.value;if(spoilerIndex!=null)item.spoiler=e.target.checked});
+  return;
+ }
 });
 $("v2Properties").addEventListener("change",e=>{const key=e.target.dataset.prop;if(!key)return;try{updateTree(p=>{const list=listAt(p.components,selectedPath);const n=list[selectedPath.at(-1)];const kind=e.target.dataset.kind;if(kind==="json"){try{n[key]=JSON.parse(e.target.value)}catch{throw Error("Properti "+key+" harus berupa JSON valid.")}}else n[key]=kind==="number"?Number(e.target.value):kind==="boolean"?e.target.checked:kind==="color"?parseInt(e.target.value.slice(1),16):e.target.value})}catch(err){notice(err.message);renderProperties()}});
 
