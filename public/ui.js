@@ -78,4 +78,60 @@ new MutationObserver(records => {
 
 // Tab Pembuat Pesan
 document.body.append(el("script",{src:"/studio.js"}),el("script",{src:"/compact.js"}));
+
+ // Shared Discord Guild channel selector. Reused by Beranda, Message Studio,
+ // and future settings panels so every destination follows Account > Guild ID.
+ const channelSelect = (() => {
+  const registered = new Set();
+  const esc = value => String(value ?? "").replace(/[&<>"']/g, char => ({
+   "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+  }[char]));
+  const fetchChannels = async () => {
+   const response = await fetch("/api/discord/channels", { credentials:"same-origin", cache:"no-store" });
+   const data = await response.json().catch(() => ({}));
+   if (!response.ok) throw new Error(data.error || "Gagal memuat channel Discord.");
+   return data;
+  };
+  const render = (select, channels, selectedId = "", placeholder = "Pilih channel Discord") => {
+   if (!select) return;
+   const valid = channels.some(channel => String(channel.id) === String(selectedId));
+   const options = ['<option value="">'+esc(placeholder)+'</option>'];
+   for (const channel of channels) {
+    options.push('<option value="'+esc(channel.id)+'">'+esc((channel.guildName ? channel.guildName+" · " : "")+"#"+channel.name)+'</option>');
+   }
+   select.innerHTML = options.join("");
+   select.value = valid ? String(selectedId) : "";
+   select.dataset.guildId = channels[0]?.guildId || "";
+   select.disabled = channels.length === 0;
+   select.setAttribute("aria-busy","false");
+   const status = select.dataset.channelStatus ? document.getElementById(select.dataset.channelStatus) : null;
+   if (status) status.textContent = channels.length
+    ? channels.length+" channel tersedia dari "+(channels[0]?.guildName || "Guild aktif")+"."
+    : "Tidak ada channel teks yang dapat diakses bot pada Guild ini.";
+  };
+  const load = async (select, selectedId = select?.value || "", placeholder) => {
+   if (!select) return [];
+   registered.add(select);
+   select.disabled = true;
+   select.setAttribute("aria-busy","true");
+   select.innerHTML = '<option value="">Memuat channel Discord...</option>';
+   try {
+    const data = await fetchChannels();
+    render(select, data.channels || [], selectedId, placeholder);
+    select.dataset.guildId = data.guildId || "";
+    return data.channels || [];
+   } catch (error) {
+    select.innerHTML = '<option value="">'+esc(error.message)+'</option>';
+    select.disabled = true;
+    const status = select.dataset.channelStatus ? document.getElementById(select.dataset.channelStatus) : null;
+    if (status) status.textContent = error.message;
+    throw error;
+   } finally { select.setAttribute("aria-busy","false"); }
+  };
+  const refreshAll = async () => Promise.all([...registered].filter(select => select.isConnected).map(select => load(select, select.value).catch(() => [])));
+  const register = select => load(select, select?.dataset.selected || "").catch(() => []);
+  document.addEventListener("dcstore:guild-changed", refreshAll);
+  return Object.freeze({ load, register, render, refreshAll, fetchChannels });
+ })();
+ window.DCStoreChannelSelect = channelSelect;
 })();
