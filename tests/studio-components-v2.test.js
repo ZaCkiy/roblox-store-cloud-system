@@ -17,6 +17,28 @@ test("normalizes escaped newline sequences in Text Display content for Discord r
   assert.equal(result.components[0].content, "DC STORE\nSelamat datang.\n### HALO");
 });
 
+test("accepts Media Gallery items with image URLs, alt text, and spoiler metadata", () => {
+  const payload = normalizeComponentsV2({
+    flags: 32768,
+    components: [{
+      type: 12,
+      items: [
+        { media: { url: "https://cdn.example.com/gallery.png" }, description: "Preview DC STORE", spoiler: true }
+      ]
+    }]
+  });
+  assert.equal(payload.components[0].items[0].media.url, "https://cdn.example.com/gallery.png");
+  assert.equal(payload.components[0].items[0].description, "Preview DC STORE");
+  assert.equal(payload.components[0].items[0].spoiler, true);
+});
+
+test("rejects Media Gallery items without a media URL", () => {
+  assert.throws(() => normalizeComponentsV2({
+    flags: 32768,
+    components: [{ type: 12, items: [{ media: { url: "" } }] }]
+  }), /URL atau hasil upload/);
+});
+
 test("preserves imported payload properties and nested component tree", () => {
   const input = {
     flags: 32768,
