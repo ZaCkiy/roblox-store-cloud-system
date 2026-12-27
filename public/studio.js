@@ -94,12 +94,20 @@ const renderDiscordText=value=>{
  flushList();
  return out.join("");
 };
+const safePreviewHttpUrl=value=>{
+ try{
+  const url=new URL(String(value??"").trim());
+  if(!["http:","https:"].includes(url.protocol)||!url.hostname||url.username||url.password)return null;
+  return url.href;
+ }catch{return null}
+};
 const renderButton=n=>{
  const style=Number(n.style||1),styleName=({1:"primary",2:"secondary",3:"success",4:"danger",5:"link",6:"premium"})[style]||"secondary";
  const emoji=n.emoji?(n.emoji.id?'<img class="v2-button-emoji" src="https://cdn.discordapp.com/emojis/'+esc(n.emoji.id)+'.'+(n.emoji.animated?'gif':'png')+'?size=32" alt="">':esc(n.emoji.name||"")):"";
  const label=renderInlineMarkdown(n.label||"Button");
- if(style===5&&n.url)return '<a class="v2-button style-'+styleName+'" href="'+esc(n.url)+'" target="_blank" rel="noopener noreferrer">'+emoji+label+'<svg class="v2-button-external" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3h8v8M13 3 6 10M11 9v4H3V5h4"/></svg></a>';
- return '<button type="button" class="v2-button style-'+styleName+'" disabled aria-disabled="true">'+emoji+label+'</button>';
+ const previewUrl=style===5?safePreviewHttpUrl(n.url):null;
+ if(style===5&&previewUrl)return '<a class="v2-button style-'+styleName+'" href="'+esc(previewUrl)+'" target="_blank" rel="noopener noreferrer">'+emoji+label+'<svg class="v2-button-external" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3h8v8M13 3 6 10M11 9v4H3V5h4"/></svg></a>';
+ return '<button type="button" class="v2-button style-'+styleName+'" disabled aria-disabled="true"'+(style===5?' title="URL tidak valid, gunakan http:// atau https://"':'')+'>'+emoji+label+'</button>';
 };
 const renderNode=n=>{
  if(!n||typeof n!=="object")return "";
