@@ -384,3 +384,71 @@ code{font-family:"Fira Code",ui-monospace,monospace!important;font-size:.92em}
 /* Keyboard shortcut to bypass persistent navigation */
 .ux-skip-link{position:fixed;top:10px;left:10px;z-index:1000;transform:translateY(-160%);padding:11px 14px;border-radius:10px;background:#e0e7ff;color:#11152d;font-weight:700;text-decoration:none;box-shadow:0 8px 24px #0006}
 .ux-skip-link:focus{transform:translateY(0);outline:3px solid #818cf8;outline-offset:3px}
+
+
+/* Three-layer design tokens: primitive → semantic → component */
+:root{
+ /* Primitive */
+ --primitive-color-night-950:#0b1020;
+ --primitive-color-night-900:#111a2e;
+ --primitive-color-night-850:#17233a;
+ --primitive-color-night-800:#202d49;
+ --primitive-color-indigo-400:#818cf8;
+ --primitive-color-indigo-300:#a5b4fc;
+ --primitive-color-text:#eef2ff;
+ --primitive-color-muted:#a5b4cc;
+ --primitive-color-border:#293956;
+ --primitive-color-success:#86efac;
+ --primitive-color-danger:#fda4af;
+ --primitive-radius-md:11px;
+ --primitive-radius-lg:18px;
+ --primitive-space-1:4px;
+ --primitive-space-2:8px;
+ --primitive-space-3:12px;
+ --primitive-space-4:16px;
+ --primitive-space-5:20px;
+ --primitive-space-6:24px;
+
+ /* Semantic */
+ --color-background:var(--primitive-color-night-950);
+ --color-surface:var(--primitive-color-night-900);
+ --color-surface-raised:var(--primitive-color-night-850);
+ --color-surface-secondary:var(--primitive-color-night-800);
+ --color-border:var(--primitive-color-border);
+ --color-foreground:var(--primitive-color-text);
+ --color-muted-foreground:var(--primitive-color-muted);
+ --color-primary:var(--primitive-color-indigo-400);
+ --color-primary-foreground:#11152d;
+ --color-focus:var(--primitive-color-indigo-300);
+ --color-success:var(--primitive-color-success);
+ --color-danger:var(--primitive-color-danger);
+
+ /* Compatibility aliases used by existing components */
+ --bg:var(--color-background);
+ --panel:var(--color-surface);
+ --high:var(--color-surface-raised);
+ --line:var(--color-border);
+ --text:var(--color-foreground);
+ --muted:var(--color-muted-foreground);
+ --accent:var(--color-primary);
+ --on:var(--color-primary-foreground);
+ --tonal:var(--color-surface-secondary);
+ --on-tonal:var(--color-foreground);
+ --ok:var(--color-success);
+ --err:var(--color-danger);
+
+ /* Component */
+ --component-card-bg:var(--color-surface);
+ --component-card-border:var(--color-border);
+ --component-card-radius:var(--primitive-radius-lg);
+ --component-control-bg:var(--color-background);
+ --component-control-border:var(--color-border);
+ --component-control-radius:var(--primitive-radius-md);
+ --component-control-min-height:44px;
+ --component-button-bg:var(--color-primary);
+ --component-button-fg:var(--color-primary-foreground);
+ --component-focus-ring:var(--color-focus);
+ --radius-card:var(--component-card-radius);
+ --radius-control:var(--component-control-radius);
+ --shadow-card:0 10px 28px rgba(0,0,0,.16);
+}
