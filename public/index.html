@@ -201,10 +201,10 @@ async function deleteLimitedItem(itemId){
  try{
   const result=await api("/api/limited-inventory/hide","POST",{item_id:String(itemId)});
   if(!result.hidden?.ok||result.hidden.collection_name!=="HIDDEN")throw Error("Verifikasi penghapusan LIVE COLLECTION gagal.");
-  if(result.listing_error){msg("Item dihapus dari LIVE COLLECTION, tetapi listing Discord gagal diperbarui: "+result.listing_error);return}
   const fresh=await api("/api/limited-inventory");
   state.rolimonsInventory=fresh;
   renderLimitedInventory(fresh);
+  if(result.listing_error){msg("Item berhasil dihapus dari LIVE COLLECTION. Discord gagal diperbarui: "+result.listing_error);return}
   msg(name+" berhasil dihapus dari LIVE COLLECTION dan listing Discord diperbarui.");
  }catch(error){msg(error.message);buttons.forEach(button=>{button.disabled=false})}
 }
