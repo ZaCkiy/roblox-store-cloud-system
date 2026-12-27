@@ -11,7 +11,7 @@ const assertHttpUrl = (value, label) => {
   if (typeof value !== "string" || !value.trim()) throw new Error(label + " wajib diisi dengan URL lengkap.");
   let parsed;
   try { parsed = new URL(value.trim()); } catch { throw new Error(label + " tidak valid. Masukkan URL lengkap, misalnya https://example.com. Teks kata kunci bukan URL."); }
-  if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname || /\s/.test(value)) throw new Error(label + " harus menggunakan http:// atau https:// dan memiliki nama domain yang valid.");
+  if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password || /\s/.test(value)) throw new Error(label + " harus menggunakan http:// atau https://, memiliki nama domain yang valid, dan tidak boleh memuat kredensial.");
   return parsed.href;
 };
 const table = env => env.DB.prepare("CREATE TABLE IF NOT EXISTS studio_messages(id TEXT PRIMARY KEY,channel_id TEXT,content TEXT,label TEXT,url TEXT,message_id TEXT,next_at INTEGER,repeat_min INTEGER,error TEXT,updated_at INTEGER,created_at INTEGER DEFAULT 0,destination_type TEXT DEFAULT 'channel',recipient_id TEXT DEFAULT '',payload_json TEXT DEFAULT '')").run();
