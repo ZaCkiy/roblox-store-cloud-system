@@ -419,7 +419,7 @@ async function saveUiConfig(){try{const buttons={},texts={};document.querySelect
 function resetUiConfig(){if(!state.uiConfig||!confirm("Reset seluruh label, icon, dan teks panel ke default?"))return;const c=state.uiConfig;c.buttons=Object.fromEntries(c.buttonMeta.map(x=>[x.key,{label:x.label,icon:x.icon}]));c.texts=Object.fromEntries(c.textMeta.map(x=>[x.key,x.defaultValue]));renderUiConfig()}
 
 api("/api/overview").then(()=>{$("login").classList.add("hidden");$("app").classList.remove("hidden");load()}).catch(()=>{});
-</script><script src="/ui.js"></script>
+</script><script src="/ui.js?v=20261227-guild-channel-v2"></script>
 <script>
 (() => {
   let generatedId = 0;
@@ -452,4 +452,4 @@ api("/api/overview").then(()=>{$("login").classList.add("hidden");$("app").class
   });
   observer.observe(document.body, { childList: true, subtree: true });
 })();
-</script><script src="/account-v2.js"></script></body></html>
+</script><script src="/account-v2.js?v=20261227-account-menu-v2"></script></body></html>
