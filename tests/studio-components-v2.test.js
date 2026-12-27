@@ -191,3 +191,20 @@ test("rejects invalid media URLs before Discord API", () => {
   assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 12, items: [{ media: { url: "file:///tmp/image.png" } }] }] }), /Media Gallery URL.*http/i);
   assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 13, file: { url: "not a URL" } }] }), /File URL.*URL lengkap|File URL.*http/i);
 });
+
+
+test("Message Studio preview blocks unsafe and credential-bearing link URLs", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { runInNewContext } = await import("node:vm");
+  const source = await readFile(new URL("../public/studio.js", import.meta.url), "utf8");
+  const start = source.indexOf("const safePreviewHttpUrl=");
+  const end = source.indexOf("const renderButton=", start);
+  assert.ok(start >= 0 && end > start, "preview URL guard must exist before renderButton");
+  const safePreviewHttpUrl = runInNewContext(source.slice(start, end) + " safePreviewHttpUrl");
+  assert.equal(safePreviewHttpUrl("javascript:alert(1)"), null);
+  assert.equal(safePreviewHttpUrl("data:text/html,<script>alert(1)</script>"), null);
+  assert.equal(safePreviewHttpUrl("https://user:pass@example.com"), null);
+  assert.equal(safePreviewHttpUrl("https://example.com/path?q=robux&ref=dc"), "https://example.com/path?q=robux&ref=dc");
+  assert.match(source, /if\\(style===5&&previewUrl\\)/);
+  assert.match(source, /URL tidak valid, gunakan http:\\/\\/ atau https:\\/\\//);
+});
