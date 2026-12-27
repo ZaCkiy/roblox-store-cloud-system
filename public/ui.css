@@ -203,7 +203,7 @@ button[aria-busy=true]{cursor:progress;pointer-events:none}button[aria-busy=true
 #panel-studio .v2-button.style-premium{background:#b36be5;color:#fff}
 #panel-studio .v2-button:disabled{opacity:1;cursor:default}
 #panel-studio .v2-button-emoji{width:17px;height:17px;object-fit:contain}
-#panel-studio .v2-button-external{font-size:12px;opacity:.8}
+#panel-studio .v2-button-external{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;opacity:.8}
 #panel-studio .v2-tree-branch{min-width:0}
 #panel-studio .v2-tree-children{margin:4px 0 7px 22px;padding:7px 0 2px 12px;border-left:2px solid #46536a;display:grid;gap:5px}
 #panel-studio .v2-tree-child-caption{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#aab8d0;padding:0 0 3px}
