@@ -24,7 +24,10 @@
    else tab.removeAttribute("aria-current");
   });
  };
- const app=$("#app");\n if(app)app.tabIndex=-1;\n const nav=$(".tabs");\n if(nav&&!$(".ux-skip-link")){const skip=document.createElement("a");skip.className="ux-skip-link";skip.href="#app";skip.textContent="Lewati navigasi, ke konten utama";document.body.prepend(skip);skip.addEventListener("click",()=>requestAnimationFrame(()=>app?.focus({preventScroll:true})));}
+ const app=$("#app");
+ if(app)app.tabIndex=-1;
+ const nav=$(".tabs");
+ if(nav&&!$(".ux-skip-link")){const skip=document.createElement("a");skip.className="ux-skip-link";skip.href="#app";skip.textContent="Lewati navigasi, ke konten utama";document.body.prepend(skip);skip.addEventListener("click",()=>requestAnimationFrame(()=>app?.focus({preventScroll:true})));}
  if(nav){
   nav.addEventListener("click",()=>requestAnimationFrame(paint));
   new MutationObserver(paint).observe(nav,{attributes:true,subtree:true,attributeFilter:["class","data-tab"]});
