@@ -249,6 +249,21 @@ const renderStructure=()=>{
   renderProperties();
 };
 const api=async body=>{const r=await fetch("/api/studio",body?{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}:undefined);const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request gagal ("+r.status+")");return d};
+const historyText=m=>{
+ if(m.content)return m.content;
+ try{
+  const payload=JSON.parse(m.payload_json||"{}"),parts=[];
+  const walk=nodes=>(nodes||[]).forEach(node=>{
+   if(Number(node?.type)===10&&node.content)parts.push(String(node.content));
+   if(Array.isArray(node?.components))walk(node.components);
+   if(Array.isArray(node?.items))node.items.forEach(item=>walk(item.components));
+   if(Array.isArray(node?.groups))node.groups.forEach(group=>walk(group.components));
+   if(node?.accessory)walk([node.accessory]);
+  });
+  walk(payload.components);
+  return parts.join(" · ").slice(0,240)||"Components V2 message";
+ }catch{return "Components V2 message"}
+};
 const refresh=async()=>{
  const d=await api();messages=d.messages||[];channels=d.channels||[];
  const keep=$("sCh").value;
@@ -260,10 +275,10 @@ const refresh=async()=>{
   const dateLabel=value=>value?new Intl.DateTimeFormat("id-ID",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Jakarta"}).format(new Date(Number(value))):"Tanggal tidak tersedia";
   const historyChannel=m=>{const found=channels.find(c=>String(c.id)===String(m.channel_id));return found?"#"+found.name:m.channel_id?"#channel-"+String(m.channel_id).slice(-4):"Channel belum dipilih"};
   $("sList").innerHTML=messages.map(m=>{
-   const created=Number(m.created_at||m.updated_at),updated=Number(m.updated_at),isUpdated=updated>created+1000;
+   const created=Number(m.created_at||m.updated_at),updated=Number(m.updated_at),isUpdated=updated>created;
    const destination=m.destination_type==="user"?"DM · "+(m.recipient_id?"User "+String(m.recipient_id).slice(-4):"Penerima"):historyChannel(m);
    const status=m.error?'<span class="studio-history-status error">Gagal · '+esc(m.error)+'</span>':m.message_id?'<span class="studio-history-status success">Terkirim</span>':m.next_at?'<span class="studio-history-status scheduled">Terjadwal</span>':'<span class="studio-history-status draft">Draft</span>';
-   return '<article class="studio-history-item" data-history-id="'+esc(m.id)+'"><div class="studio-history-main"><div class="studio-history-heading"><b>'+esc(destination)+'</b>'+status+'</div><div class="studio-history-content">'+esc(m.content||"Components V2 message")+'</div><div class="studio-history-dates"><span>Dibuat · '+esc(dateLabel(created))+'</span>'+(isUpdated?'<span>Diperbarui · '+esc(dateLabel(updated))+'</span>':'')+'</div></div><div class="studio-history-actions"><button type="button" class="secondary" data-edit="'+esc(m.id)+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16.5-.8 4.3 4.3-.8L19 8.5 15.5 5 4 16.5ZM13.8 6.7l3.5 3.5"/></svg><span>Edit</span></button><button type="button" class="danger" data-del="'+esc(m.id)+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5"/></svg><span>Hapus</span></button></div></article>';
+   return '<article class="studio-history-item" data-history-id="'+esc(m.id)+'"><div class="studio-history-main"><div class="studio-history-heading"><b>'+esc(destination)+'</b>'+status+'</div><div class="studio-history-content">'+esc(historyText(m))+'</div><div class="studio-history-dates"><span>Dibuat · '+esc(dateLabel(created))+'</span>'+(isUpdated?'<span>Diperbarui · '+esc(dateLabel(updated))+'</span>':'')+'</div></div><div class="studio-history-actions"><button type="button" class="secondary" data-edit="'+esc(m.id)+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16.5-.8 4.3 4.3-.8L19 8.5 15.5 5 4 16.5ZM13.8 6.7l3.5 3.5"/></svg><span>Edit</span></button><button type="button" class="danger" data-del="'+esc(m.id)+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5"/></svg><span>Hapus</span></button></div></article>';
   }).join("")||'<p class="muted">Belum ada pesan.</p>';
 };
 const reset=()=>{editing=null;components=[];selectedPath=[0];$("v2Send").textContent="Kirim pesan";$("sDest").disabled=false;$("sCh").disabled=false;$("sRep").disabled=false;$("sAt").disabled=false;$("v2Json").value=JSON.stringify({flags:V2,components:[{type:10,content:"**Pesan baru DC STORE**"}]},null,2);$("sDest").value="channel";$("destinationChannel").classList.remove("hidden");$("destinationUser").classList.add("hidden");$("sCh").disabled=false;$("sAt").value="";$("sRep").value="0";renderStructure();preview()};
