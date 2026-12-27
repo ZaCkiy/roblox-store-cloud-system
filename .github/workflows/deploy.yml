@@ -51,7 +51,7 @@ jobs:
           }
           for (const [asset, markers] of [
             ["/studio.js", ["Message Studio", "Components V2", "botChatMount", "Pratinjau Discord"]],
-            ["/compact.js", ["compact"]],
+            ["/compact.js", ["Tampilan ringkas Material You", "MutationObserver"]],
             ["/ui.js", ["studio.js"]]
           ]) {
             const assetResponse = await fetch(base + asset, { cache: "no-store" });
