@@ -57,7 +57,7 @@ test("accepts BuildCompose Overflow Menu groups using components and counts menu
   ] }] }] };
   assert.deepEqual(normalizeComponentsV2(input).components, input.components);
   const tooMany = { flags: 32768, components: [{ type: 1, components: [{ type: 25, groups: [{ components: Array.from({ length: 9 }, (_, i) => ({ type: 26, label: "Action " + i, custom_id: "action_" + i })) }] }] }] };
-  assert.throws(() => normalizeComponentsV2(tooMany), /maksimal 8/i);
+  assert.throws(() => normalizeComponentsV2(tooMany), /maksimal 8|1 sampai 8/i);
 });
 
 test("counts Collapsible and Overflow components correctly against the 40 component ceiling", () => {
