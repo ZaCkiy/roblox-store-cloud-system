@@ -22,8 +22,8 @@ test("preserves imported payload properties and nested component tree", () => {
 });
 
 test("rejects legacy content and embeds in Components V2 payload", () => {
-  assert.throws(() => normalizeComponentsV2({ flags: 32768, content: "legacy", components: [{ type: 10, content: "x" }] }), /cannot be combined|tidak dapat dicampur/i);
-  assert.throws(() => normalizeComponentsV2({ flags: 32768, embeds: [], components: [{ type: 10, content: "x" }] }), /cannot be combined|tidak dapat dicampur/i);
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, content: "legacy", components: [{ type: 10, content: "x" }] }), /cannot be combined|tidak dapat (digabung|dicampur)/i);
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, embeds: [], components: [{ type: 10, content: "x" }] }), /cannot be combined|tidak dapat (digabung|dicampur)/i);
 });
 
 test("requires components and Components V2 message flag", () => {
