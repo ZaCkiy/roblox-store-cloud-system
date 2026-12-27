@@ -452,3 +452,14 @@ code{font-family:"Fira Code",ui-monospace,monospace!important;font-size:.92em}
  --radius-control:var(--component-control-radius);
  --shadow-card:0 10px 28px rgba(0,0,0,.16);
 }
+
+/* Complete navigation: full sidebar on desktop, horizontally scrollable dock on mobile */
+@media(max-width:1050px){
+ .tabs{justify-content:flex-start;gap:6px;padding-inline:10px}
+ .tab{flex:0 0 78px;min-width:78px;width:78px;white-space:normal}
+}
+@media(max-width:700px){
+ .tabs{height:76px;min-height:76px;justify-content:flex-start;overflow-x:auto;scrollbar-width:thin}
+ .tab{flex:0 0 76px;min-width:76px;width:76px;min-height:56px;font-size:10px;line-height:1.2}
+ .tab span{max-width:100%;overflow:hidden;text-overflow:ellipsis}
+}
