@@ -40,3 +40,35 @@ test("validates nested components and counts their text", () => {
   assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 17, components: [{ type: 10, content: "x".repeat(4001) }] }] }), /4.000 karakter/i);
   assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 17, components: [{ content: "missing type" }] }] }), /type angka/i);
 });
+
+test("accepts BuildCompose Collapsible item wrappers and validates their nested components", () => {
+  const input = { flags: 32768, components: [{ type: 24, items: [
+    { label: "Added", description: "New features", expanded: true, components: [{ type: 10, content: "Feature A" }] },
+    { label: "Fixed", components: [{ type: 14, divider: true }] }
+  ] }] };
+  assert.deepEqual(normalizeComponentsV2(input).components, input.components);
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 24, items: [{ label: "Empty", components: [] }] }] }), /child components/i);
+});
+
+test("accepts BuildCompose Overflow Menu groups using components and counts menu action items", () => {
+  const input = { flags: 32768, components: [{ type: 1, components: [{ type: 25, groups: [
+    { label: "Moderation", components: [{ type: 26, style: 1, label: "Warn", custom_id: "warn" }] },
+    { components: [{ type: 26, style: 2, label: "Ban", custom_id: "ban" }] }
+  ] }] }] };
+  assert.deepEqual(normalizeComponentsV2(input).components, input.components);
+  const tooMany = { flags: 32768, components: [{ type: 25, groups: [{ components: Array.from({ length: 9 }, (_, i) => ({ type: 26, label: "Action " + i, custom_id: "action_" + i })) }] }] };
+  assert.throws(() => normalizeComponentsV2(tooMany), /maksimal 8/i);
+});
+
+test("counts Collapsible and Overflow components correctly against the 40 component ceiling", () => {
+  const components = Array.from({ length: 39 }, () => ({ type: 10, content: "x" }));
+  components.push({ type: 25, groups: [{ components: [{ type: 26, label: "Action", custom_id: "action" }] }] });
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, components }), /40 component/i);
+});
+
+test("accepts the configured Discord guild ID and rejects malformed values", async () => {
+  const { resolveDiscordGuildId } = await import("../src/studio.js");
+  assert.equal(resolveDiscordGuildId({ DISCORD_GUILD_ID: "1584584332683644940" }), "1584584332683644940");
+  assert.throws(() => resolveDiscordGuildId({ DISCORD_GUILD_ID: "" }), /DISCORD_GUILD_ID/i);
+  assert.throws(() => resolveDiscordGuildId({ DISCORD_GUILD_ID: "not-a-snowflake" }), /DISCORD_GUILD_ID/i);
+});

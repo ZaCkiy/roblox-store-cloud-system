@@ -8,7 +8,7 @@ const notice=t=>{const n=$("notice");if(n)n.textContent=t};
 const parsePayload=raw=>{
  let p=raw;
  if(typeof p==="string"){
-  let source=p.trim().replace(/^\x60{3}(?:json)?\s*/i,"").replace(/\s*\x60{3}$/,"");
+  const source=p.trim().replace(/^\x60{3}(?:json)?\s*/i,"").replace(/\s*\x60{3}$/,"");
   p=JSON.parse(source);
  }
  if(p&&typeof p==="object"&&!Array.isArray(p)&&p.message&&typeof p.message==="object"&&!p.components)p=p.message;
@@ -17,34 +17,57 @@ const parsePayload=raw=>{
  if(!p||typeof p!=="object"||!Array.isArray(p.components))throw Error("JSON harus berisi array components.");
  if(p.content!=null||p.embeds!=null)throw Error("Components V2 tidak dapat dicampur dengan content atau embeds legacy.");
  p.flags=Number(p.flags??V2);
- if((p.flags&V2)!==V2)throw Error("Message flag 32768 wajib aktif.");
+ if(!Number.isInteger(p.flags)||(p.flags&V2)!==V2)throw Error("Message flag 32768 wajib aktif.");
  let count=0,chars=0;
- const walk=(nodes,{countNodes=true}={})=>nodes.forEach(x=>{
-  if(!x||typeof x!=="object"||!Number.isInteger(Number(x.type)))throw Error("Component harus memiliki type angka.");
-  const type=Number(x.type);
-  if(countNodes && type!==24 && type!==25 && type!==26)count++;
-  if(type===10)chars+=String(x.content||"").length;
-  if(type===24){
-   if(!Array.isArray(x.items)||x.items.length<1||x.items.length>10)throw Error("Collapsible harus memiliki 1 sampai 10 items.");
-   walk(x.items,{countNodes:false});
-  } else if(type===25){
-   const groups=Array.isArray(x.groups)?x.groups:[];
-   const menuItems=groups.reduce((n,g)=>n+(Array.isArray(g.items)?g.items.length:0),0);
-   if(groups.length<1||groups.length>8||menuItems>8)throw Error("Overflow Menu mendukung 1 sampai 8 groups dan maksimal 8 Menu Action Items.");
-   groups.forEach(g=>{if(Array.isArray(g.items))walk(g.items,{countNodes:false})});
-  } else {
+ const walk=nodes=>{
+  if(!Array.isArray(nodes))throw Error("Daftar child components harus berupa array.");
+  nodes.forEach(x=>{
+   if(!x||typeof x!=="object"||Array.isArray(x)||!Number.isInteger(Number(x.type)))throw Error("Component harus memiliki type angka.");
+   const type=Number(x.type);count++;
+   if(type===10)chars+=String(x.content||"").length;
+   if(type===24){
+    if(!Array.isArray(x.items)||x.items.length<1||x.items.length>10)throw Error("Collapsible harus memiliki 1 sampai 10 items.");
+    x.items.forEach(item=>{
+     if(!item||typeof item!=="object"||Array.isArray(item))throw Error("Collapsible item harus berupa object.");
+     if(typeof item.label!=="string"||item.label.length<1||item.label.length>100)throw Error("Label Collapsible item harus 1 sampai 100 karakter.");
+     if(item.description!=null&&(typeof item.description!=="string"||item.description.length>100))throw Error("Deskripsi Collapsible item maksimal 100 karakter.");
+     if(item.expanded!=null&&typeof item.expanded!=="boolean")throw Error("expanded pada Collapsible item harus boolean.");
+     if(!Array.isArray(item.components)||!item.components.length)throw Error("Collapsible item harus memiliki child components.");
+     walk(item.components);
+    });
+    return;
+   }
+   if(type===25){
+    if(!Array.isArray(x.groups)||x.groups.length<1||x.groups.length>8)throw Error("Overflow Menu harus memiliki 1 sampai 8 groups.");
+    let menuItems=0;
+    x.groups.forEach(group=>{
+     if(!group||typeof group!=="object"||Array.isArray(group))throw Error("Overflow Menu group harus berupa object.");
+     if(group.label!=null&&(typeof group.label!=="string"||group.label.length>80))throw Error("Label Overflow Menu group maksimal 80 karakter.");
+     if(!Array.isArray(group.components)||!group.components.length)throw Error("Overflow Menu group harus memiliki Menu Action Items.");
+     menuItems+=group.components.length;
+     if(group.components.some(item=>Number(item?.type)!==26))throw Error("Overflow Menu group hanya boleh berisi Menu Action Item (type 26).");
+     walk(group.components);
+    });
+    if(menuItems>8)throw Error("Overflow Menu maksimal 8 Menu Action Items.");
+    return;
+   }
+   if(type===12){
+    if(!Array.isArray(x.items)||x.items.length<1||x.items.length>10)throw Error("Media Gallery harus memiliki 1 sampai 10 items.");
+    return;
+   }
    if(Array.isArray(x.components))walk(x.components);
-   if(Array.isArray(x.items)&&type!==12)walk(x.items);
-  }
-  if(x.accessory)walk([x.accessory]);
- });
+   if(x.accessory&&typeof x.accessory==="object")walk([x.accessory]);
+  });
+ };
  walk(p.components);
- if(count>40)throw Error("Maksimal 40 counted components.");if(chars>4000)throw Error("Total Text Display maksimal 4.000 karakter.");
+ if(count>40)throw Error("Maksimal 40 components termasuk Overflow Menu dan Menu Action Item.");
+ if(chars>4000)throw Error("Total Text Display maksimal 4.000 karakter.");
  return {flags:p.flags,components:p.components,allowed_mentions:p.allowed_mentions||{parse:[]}};
 };
+
 const renderNode=n=>{
  if(!n||typeof n!=="object")return "";
- const nested=Array.isArray(n.components)?n.components:Array.isArray(n.items)?n.items:[];const children=nested.map(renderNode).join("");
+ const children=Array.isArray(n.components)?n.components.map(renderNode).join(""):"";
  switch(Number(n.type)){
   case 17:return '<div class="v2-container" style="'+(n.accent_color?'border-left:4px solid #'+Number(n.accent_color).toString(16):'')+'">'+children+'</div>';
   case 10:return '<div class="v2-text">'+esc(n.content||"").replace(/\n/g,"<br>").replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/\*(.+?)\*/g,"<i>$1</i>").replace(/__(.+?)__/g,"<u>$1</u>")+'</div>';
@@ -55,15 +78,15 @@ const renderNode=n=>{
   case 11:return '<div class="v2-thumbnail">'+(n.media?.url?'<img src="'+esc(n.media.url)+'" alt="'+esc(n.description||"")+'">':'Thumbnail')+'</div>';
   case 12:return '<div class="v2-gallery">'+(n.items||[]).map(i=>'<img src="'+esc(i.media?.url||"")+'" alt="'+esc(i.description||"")+'">').join("")+'</div>';
   case 13:return '<div class="v2-file">▧ '+esc(n.file?.url||"Attachment")+'</div>';
-  case 24:return '<details class="v2-collapse"><summary>'+esc(n.label||"Details")+'</summary>'+children+'</details>';
-  case 25:return '<div class="v2-overflow"><button class="v2-button" disabled>⋯ '+esc(n.placeholder||"More options")+'</button>'+(Array.isArray(n.groups)?n.groups.map((g,i)=>'<div class="v2-overflow-group">'+(g.label?'<small>'+esc(g.label)+'</small>':'')+(Array.isArray(g.items)?g.items.map(renderNode).join(''):'')+'</div>').join(''):'')+'</div>';
+  case 24:return '<div class="v2-collapse">'+(n.items||[]).map(item=>'<details '+(item.expanded?'open':'')+'><summary>'+esc(item.label||"Details")+'</summary>'+(item.description?'<p class="muted">'+esc(item.description)+'</p>':'')+(Array.isArray(item.components)?item.components.map(renderNode).join(''):'')+'</details>').join('')+'</div>';
+  case 25:return '<div class="v2-overflow"><button class="v2-button" disabled>⋯ '+esc(n.placeholder||"More options")+'</button>'+(Array.isArray(n.groups)?n.groups.map(g=>'<div class="v2-overflow-group">'+(g.label?'<small>'+esc(g.label)+'</small>':'')+(Array.isArray(g.components)?g.components.map(renderNode).join(''):'')+'</div>').join(''):'')+'</div>';
   case 18:return '<div class="v2-unknown">User Select · '+esc(n.placeholder||"Select user")+'</div>';
   case 19:return '<div class="v2-unknown">Role Select · '+esc(n.placeholder||"Select role")+'</div>';
   case 20:return '<div class="v2-unknown">Mentionable Select · '+esc(n.placeholder||"Select mentionable")+'</div>';
   case 21:return '<div class="v2-unknown">Channel Select · '+esc(n.placeholder||"Select channel")+'</div>';
   case 22:return '<div class="v2-unknown">Section accessory</div>';
   case 23:return '<div class="v2-unknown">Text Input · '+esc(n.label||"Input")+'</div>';
-  case 26:return '<button class="v2-button" disabled>'+esc(n.label||n.title||"Menu Action")+'</button>';
+  case 26:return '<div class="v2-menu-action">'+esc(n.label||n.title||"Menu Action")+(n.description?'<small>'+esc(n.description)+'</small>':'')+'</div>';
   default:return '<div class="v2-unknown">Component type '+esc(n.type)+'</div>';
  }
 };
@@ -75,15 +98,15 @@ const preview=()=>{
 };
 const setPayload=p=>{$("v2Json").value=JSON.stringify(parsePayload(p),null,2);renderStructure();preview()};
 let selectedPath=[];
-const childList=n=>Array.isArray(n?.components)?n.components:Array.isArray(n?.items)&&![12].includes(Number(n.type))?n.items:null;
+const childList=n=>Number(n?.type)===24?(Array.isArray(n.items)?n.items:null):Number(n?.type)===25?(Array.isArray(n.groups)?n.groups:null):Array.isArray(n?.components)?n.components:null;
 const nodeAt=path=>{let list=parsePayload($("v2Json").value).components,node=null;for(const i of path){node=list?.[i];if(!node)return null;list=childList(node)}return node};
 const listAt=(root,path)=>{let list=root;for(const i of path.slice(0,-1)){const node=list?.[i];list=childList(node);if(!list)throw Error("Jalur komponen tidak valid.")}return list};
 const updateTree=fn=>{const p=parsePayload($("v2Json").value);fn(p);$("v2Json").value=JSON.stringify(p,null,2);renderStructure();preview()};
-const componentName=n=>({1:"Action Row",2:"Button",9:"Section",10:"Text Display",11:"Thumbnail",12:"Media Gallery",13:"File",14:"Separator",17:"Container",24:"Collapsible",25:"Overflow Menu",26:"Menu Action"}[n.type]||"Component "+n.type);
+const componentName=n=>n?.type==null?(n?.expanded!==undefined||n?.description!==undefined||(Array.isArray(n?.components)&&n.components.some(child=>Number(child?.type)!==26))?"Collapsible Item":"Overflow Group"):({1:"Action Row",2:"Button",9:"Section",10:"Text Display",11:"Thumbnail",12:"Media Gallery",13:"File",14:"Separator",17:"Container",24:"Collapsible",25:"Overflow Menu",26:"Menu Action Item"}[n.type]||"Component "+n.type);
 const renderStructure=()=>{
  const host=$("v2Structure");if(!host)return;
  let p;try{p=parsePayload($("v2Json").value)}catch{host.innerHTML='<p class="muted">JSON belum valid. Perbaiki atau import ulang.</p>';return}
- const render=(nodes,path=[])=>nodes.map((n,i)=>{const at=[...path,i],active=JSON.stringify(at)===JSON.stringify(selectedPath),label=n.content||n.label||n.placeholder||n.name||componentName(n);return '<div class="v2-tree-node '+(active?'selected':'')+'" style="--depth:'+path.length+'"><button type="button" class="v2-tree-select" data-select="'+at.join('.')+'" aria-pressed="'+(active?'true':'false')+'"><span class="v2-tree-type">'+esc(componentName(n))+'</span><span class="v2-tree-label">'+esc(String(label).slice(0,90))+'</span></button><div class="v2-tree-actions"><button type="button" data-up="'+at.join('.')+'" aria-label="Pindahkan '+esc(componentName(n))+' ke atas" title="Pindahkan ke atas" '+(i===0?'disabled':'')+'>↑</button><button type="button" data-down="'+at.join('.')+'" aria-label="Pindahkan '+esc(componentName(n))+' ke bawah" title="Pindahkan ke bawah" '+(i===nodes.length-1?'disabled':'')+'>↓</button><button type="button" data-remove="'+at.join('.')+'" aria-label="Hapus '+esc(componentName(n))+'" title="Hapus komponen">×</button></div></div>'+(Array.isArray(n.components)?render(n.components,at):Array.isArray(n.items)&&n.type!==12?render(n.items,at):'')}).join("");
+ const render=(nodes,path=[])=>nodes.map((n,i)=>{const at=[...path,i],active=JSON.stringify(at)===JSON.stringify(selectedPath),label=n.content||n.label||n.placeholder||n.name||componentName(n);return '<div class="v2-tree-node '+(active?'selected':'')+'" style="--depth:'+path.length+'"><button type="button" class="v2-tree-select" data-select="'+at.join('.')+'" aria-pressed="'+(active?'true':'false')+'"><span class="v2-tree-type">'+esc(componentName(n))+'</span><span class="v2-tree-label">'+esc(String(label).slice(0,90))+'</span></button><div class="v2-tree-actions"><button type="button" data-up="'+at.join('.')+'" aria-label="Pindahkan '+esc(componentName(n))+' ke atas" title="Pindahkan ke atas" '+(i===0?'disabled':'')+'>↑</button><button type="button" data-down="'+at.join('.')+'" aria-label="Pindahkan '+esc(componentName(n))+' ke bawah" title="Pindahkan ke bawah" '+(i===nodes.length-1?'disabled':'')+'>↓</button><button type="button" data-remove="'+at.join('.')+'" aria-label="Hapus '+esc(componentName(n))+'" title="Hapus komponen">×</button></div></div>'+(childList(n)?render(childList(n),at):'')}).join("");
  host.innerHTML=render(p.components)||'<p class="muted">Belum ada komponen. Tambahkan komponen atau import JSON.</p>';
  renderProperties();
 };
@@ -91,7 +114,7 @@ const renderProperties=()=>{
  const host=$("v2Properties");if(!host)return;
  let n;try{n=nodeAt(selectedPath)}catch{}
  if(!n){host.innerHTML='<p class="muted">Pilih komponen pada Message Structure untuk mengedit propertinya.</p>';return}
- const fields=Object.entries(n).filter(([k])=>!["components","items"].includes(k));
+ const fields=Object.entries(n).filter(([k])=>!["components","items","groups"].includes(k));
  host.innerHTML='<h4>'+esc(componentName(n))+'</h4>'+fields.map(([k,v])=>{const complex=v!==null&&typeof v==="object";const value=complex?JSON.stringify(v,null,2):String(v??"");return '<label class="label" for="v2-prop-'+esc(k)+'">'+esc(k)+'</label>'+(complex?'<textarea id="v2-prop-'+esc(k)+'" data-prop="'+esc(k)+'" data-kind="json" rows="4">'+esc(value)+'</textarea>':'<input id="v2-prop-'+esc(k)+'" data-prop="'+esc(k)+'" value="'+esc(value)+'" data-kind="'+typeof v+'">')}).join("")+'<p class="muted">Edit properti langsung di sini. Komponen anak tetap tersedia pada Message Structure.</p>';
 };
 
@@ -104,7 +127,8 @@ const addComponent=type=>{
  else if(type==="button")node={type:1,components:[{type:2,style:5,label:"Buka tautan",url:"https://example.com"}]};
  else if(type==="gallery")node={type:12,items:[{media:{url:"https://cdn.discordapp.com/embed/avatars/0.png"},description:"Contoh gambar"}]};
  else if(type==="file")node={type:13,file:{url:"https://example.com/file.png"},name:"file.png"};
- else if(type==="collapsible")node={type:24,items:[{type:10,content:"Konten yang dapat dibuka."}]};
+ else if(type==="collapsible")node={type:24,items:[{label:"Detail",expanded:true,components:[{type:10,content:"Konten yang dapat dibuka."}]}]};
+ else if(type==="overflow")node={type:1,components:[{type:25,groups:[{label:"Tindakan",components:[{type:26,style:1,label:"Contoh tindakan",custom_id:"dc_store_action"}]}]}]};
  const p=parsePayload($("v2Json").value||'{"flags":32768,"components":[]}');p.components.push(node);selectedPath=[p.components.length-1];setPayload(p);
 };
 const api=async body=>{const r=await fetch("/api/studio",body?{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}:undefined);const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request gagal ("+r.status+")");return d};
@@ -142,7 +166,7 @@ document.querySelector("#app").insertAdjacentHTML("beforeend",`
    <div id="destinationUser" class="hidden"><div id="botChatMount"></div></div>
    <div class="studio-section-heading"><div><h3>✎ Editor Components V2</h3><p class="muted">Tambahkan komponen atau edit struktur JSON secara langsung.</p></div><button class="secondary" id="toggleImport">Import JSON</button></div>
    <div id="importPanel" class="import-panel hidden"><label class="label" for="importJson">Paste JSON dari BuildCompose atau Discord</label><textarea id="importJson" rows="8" spellcheck="false" placeholder='{"flags":32768,"components":[{"type":10,"content":"Hello"}]}'></textarea><div class="row"><button id="applyImport">Terapkan JSON</button><button class="secondary" id="closeImport">Tutup</button></div></div>
-   <label class="label" for="addV2Type">Tambah komponen</label><div class="row"><select id="addV2Type"><option value="text">Text Display</option><option value="container">Container</option><option value="section">Section + Thumbnail</option><option value="separator">Separator</option><option value="button">Action Row + Link Button</option><option value="gallery">Media Gallery</option><option value="file">File</option><option value="collapsible">Collapsible</option></select><button id="addV2">Tambah</button></div>
+   <label class="label" for="addV2Type">Tambah komponen</label><div class="row"><select id="addV2Type"><option value="text">Text Display</option><option value="container">Container</option><option value="section">Section + Thumbnail</option><option value="separator">Separator</option><option value="button">Action Row + Link Button</option><option value="gallery">Media Gallery</option><option value="file">File</option><option value="collapsible">Collapsible</option><option value="overflow">Overflow Menu</option></select><button id="addV2">Tambah</button></div>
    <h4 class="label">Message Structure · Komponen</h4><div id="v2Structure" class="v2-structure" aria-label="Struktur komponen pesan"></div><div id="v2Properties" class="v2-properties"></div><details class="v2-json-advanced"><summary>Edit JSON lanjutan</summary><label class="label" for="v2Json">Raw Components V2 JSON</label><textarea id="v2Json" rows="14" spellcheck="false" class="json-editor"></textarea></details><div id="v2Validation" class="status" aria-live="polite"></div>
    <div class="grid studio-schedule"><div><label class="label" for="sAt">Waktu kirim</label><input id="sAt" type="datetime-local"></div><div><label class="label" for="sRep">Pengulangan</label><select id="sRep"><option value="0">Tidak</option><option value="60">Setiap jam</option><option value="1440">Setiap hari</option><option value="10080">Setiap minggu</option></select></div></div>
    <div class="row studio-actions"><button id="v2Send">Kirim pesan</button><button class="secondary" id="sNewBottom">Pesan baru</button></div>
