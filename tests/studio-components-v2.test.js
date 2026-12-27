@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { normalizeComponentsV2 } from "../src/studio.js";
+import { normalizeComponentsV2, sendDiscordMessage } from "../src/studio.js";
 
 test("normalizes a Components V2 array and applies required message flag", () => {
   const result = normalizeComponentsV2([{ type: 10, content: "Hello DC STORE" }]);
@@ -124,4 +124,42 @@ test("rejects invalid Action Row mixtures, unsupported nesting, and invalid comp
   ] }] }), /Select Menu harus menjadi satu-satunya/i);
   assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 1, components: Array.from({ length: 6 }, (_, i) => ({ type: 2, style: 1, label: "B" + i, custom_id: "b" + i })) }] }), /1 sampai 5/i);
   assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 9, components: [{ type: 10, content: "Text" }], accessory: { type: 11, media: { url: "https://example.com/image.png" }, size: 5 } }] }), /Thumbnail size/i);
+});
+
+test("sends a new Components V2 message to the selected Discord channel", async () => {
+  const originalFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, options) => {
+    captured = { url, options };
+    return new Response(JSON.stringify({ id: "123456789012345678", channel_id: "234567890123456789" }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const sent = await sendDiscordMessage({ DISCORD_BOT_TOKEN: "test-token" }, { channel_id: "234567890123456789", destination_type: "channel" }, { flags: 32768, components: [{ type: 10, content: "Hello" }] });
+    assert.equal(captured.url, "https://discord.com/api/v10/channels/234567890123456789/messages");
+    assert.equal(captured.options.method, "POST");
+    assert.equal(JSON.parse(captured.options.body).flags, 32768);
+    assert.equal(sent.id, "123456789012345678");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("updates the existing Discord message in its original channel instead of posting a duplicate", async () => {
+  const originalFetch = globalThis.fetch;
+  let captured;
+  globalThis.fetch = async (url, options) => {
+    captured = { url, options };
+    return new Response(JSON.stringify({ id: "345678901234567890", channel_id: "234567890123456789" }), { status: 200, headers: { "content-type": "application/json" } });
+  };
+  try {
+    const updated = await sendDiscordMessage({ DISCORD_BOT_TOKEN: "test-token" }, { channel_id: "234567890123456789", message_id: "345678901234567890", destination_type: "channel" }, { flags: 32768, components: [{ type: 10, content: "Updated" }] });
+    assert.equal(captured.url, "https://discord.com/api/v10/channels/234567890123456789/messages/345678901234567890");
+    assert.equal(captured.options.method, "PATCH");
+    assert.equal(updated.id, "345678901234567890");
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("does not treat a missing edit history ID as a new message", async () => {
+  const source = (await import("node:fs/promises")).readFile;
+  assert.equal(typeof source, "function");
+  const studio = await source(new URL("../src/studio.js", import.meta.url), "utf8");
+  assert.match(studio, /if \(requestedId && !old\) return json\(\{ error:/);
 });
