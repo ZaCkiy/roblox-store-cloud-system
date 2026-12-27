@@ -1,5 +1,5 @@
 import { verifyDiscordRequest, signSession, verifySessionCookie } from "./security.js";
-import { listLimitedInventory, saveLimitedItem, publishLimitedListing, isLimitedListingStale } from "./rolimons.js";
+import { listLimitedInventory, saveLimitedItem, hideLimitedItem, publishLimitedListing, isLimitedListingStale } from "./rolimons.js";
 import { syncRobloxInventory } from "./roblox-inventory.js";
 import { registerCommands, upsertDashboard, discordApi, listGuildTextChannels } from "./discord.js";
 import { buildDashboardEmbed, dashboardData, rupiah, syncMemberCount } from "./store.js";
@@ -89,13 +89,28 @@ async function adminApi(request, env, url) {
       return json({ error: error.message || "Daftar channel Discord gagal dimuat." }, 502);
     }
   }
-  const ownerOnly = ["/api/rolimons/sync","/api/limited-inventory/sync","/api/limited-listing/settings","/api/limited-listing/publish","/api/limited-inventory/price","/api/bot-chat/search","/api/bot-chat/send","/api/storefront/menu/publish","/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes","/api/storefront/menu/sync","/api/storefront/claim-panel/sync","/api/ui-config","/api/services","/api/payment-methods","/api/account/config","/api/account/users"];
+  const ownerOnly = ["/api/rolimons/sync","/api/limited-inventory/sync","/api/limited-listing/settings","/api/limited-listing/publish","/api/limited-inventory/price","/api/limited-inventory/hide","/api/bot-chat/search","/api/bot-chat/send","/api/storefront/menu/publish","/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes","/api/storefront/menu/sync","/api/storefront/claim-panel/sync","/api/ui-config","/api/services","/api/payment-methods","/api/account/config","/api/account/users"];
   if (ownerOnly.some(path => url.pathname === path || url.pathname.startsWith(path + "/")) && !["owner","admin"].includes(session.role)) {
     return json({error:"Akses ditolak. Hanya owner/admin yang dapat mengubah konfigurasi ini."},403);
   }
 
   if (url.pathname === "/api/limited-inventory" && request.method === "GET") {
     return json(await listLimitedInventory(env));
+  }
+  if (url.pathname === "/api/limited-inventory/hide" && request.method === "POST") {
+    const body=await request.json().catch(()=>({}));
+    try {
+      const hidden=await hideLimitedItem(env,body);
+      let listing=null,listing_error="";
+      try { listing=await publishLimitedListing(env); }
+      catch(error) {
+        listing_error=String(error.message||error);
+        console.error("Limited listing publish after LIVE item removal failed:",error);
+      }
+      return json({ok:true,hidden,listing,listing_error});
+    } catch(error) {
+      return json({error:error.message||"Gagal menghapus item LIVE COLLECTION."},400);
+    }
   }
   if (url.pathname === "/api/limited-inventory/price" && request.method === "POST") {
     const body=await request.json().catch(()=>({}));

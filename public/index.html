@@ -151,7 +151,7 @@ function renderLimitedInventory(data){
  const cooldownUntil=Number(data?.cooldown_until||Math.max(Number(data?.retry_at||0),Number(data?.last_request_at||0)+15000));
  if(cooldownUntil>Date.now()) startInventoryCooldown(cooldownUntil);
  else stopInventoryCooldown();
- $("limitedInventoryList").innerHTML=items.map(item=>'<article class="inventory-item"><div class="inventory-info"><div class="inventory-name">'+esc(item.name)+'</div><div class="inventory-meta">Stok: <b>'+Number(item.stock||0)+'</b></div><div class="inventory-edit"><label class="label" for="limited_price_'+item.item_id+'">Harga jual (Rp)</label><input id="limited_price_'+item.item_id+'" type="number" min="0" step="1" value="'+Number(item.price_idr||0)+'" placeholder="Harga jual"><span class="label">Collection</span><div class="manual-collection-fixed">LIVE COLLECTION · SUMBER ROBLOX</div><button class="secondary" data-id="'+item.item_id+'" onclick="saveLimitedItem(this.dataset.id)">Simpan Harga</button></div></div></article>').join("")||'<div class="empty-state">Data inventory Limited belum tersedia. Tekan Update Now untuk mengambil data dari Roblox.</div>';
+ $("limitedInventoryList").innerHTML=items.map(item=>'<article class="inventory-item"><div class="inventory-info"><div class="inventory-name">'+esc(item.name)+'</div><div class="inventory-meta">Stok: <b>'+Number(item.stock||0)+'</b></div><div class="inventory-edit"><label class="label" for="limited_price_'+item.item_id+'">Harga jual (Rp)</label><input id="limited_price_'+item.item_id+'" type="number" min="0" step="1" value="'+Number(item.price_idr||0)+'" placeholder="Harga jual"><span class="label">Collection</span><div class="manual-collection-fixed">LIVE COLLECTION · SUMBER ROBLOX</div><div class="row" style="margin-top:10px"><button class="secondary" data-id="'+item.item_id+'" onclick="saveLimitedItem(this.dataset.id)">Simpan Harga</button><button class="danger" data-id="'+item.item_id+'" onclick="deleteLimitedItem(this.dataset.id)">Hapus</button></div></div></div></article>').join("")||'<div class="empty-state">Data inventory Limited belum tersedia. Tekan Update Now untuk mengambil data dari Roblox.</div>';
 }
 function renderManualProducts(products){
  const items=(products||[]).filter(item=>Number(item.active)===1);$("manualProductCount").textContent=items.length+" produk";
@@ -191,6 +191,22 @@ async function saveLimitedItem(itemId){
   msg("Harga tersimpan. Item Roblox tetap LIVE. Discord terverifikasi: LIVE "+Number(listing.live_item_count||0)+" item, OTHER "+Number(listing.other_item_count||0)+" item.");
  }catch(error){msg(error.message)}
  finally{if(button){button.disabled=false;button.textContent="Simpan Harga"}}
+}
+async function deleteLimitedItem(itemId){
+ const item=(state?.rolimonsInventory?.items||[]).find(row=>String(row.item_id)===String(itemId));
+ const name=item?.name||("Item #"+itemId);
+ if(!confirm("Hapus "+name+" dari LIVE COLLECTION? Item akan disembunyikan dari Control Panel dan listing Discord, serta tidak muncul kembali saat sinkronisasi inventory Roblox."))return;
+ const buttons=[...document.querySelectorAll('button[data-id="'+CSS.escape(String(itemId))+'"]')];
+ buttons.forEach(button=>{button.disabled=true});
+ try{
+  const result=await api("/api/limited-inventory/hide","POST",{item_id:String(itemId)});
+  if(!result.hidden?.ok||result.hidden.collection_name!=="HIDDEN")throw Error("Verifikasi penghapusan LIVE COLLECTION gagal.");
+  const fresh=await api("/api/limited-inventory");
+  state.rolimonsInventory=fresh;
+  renderLimitedInventory(fresh);
+  if(result.listing_error){msg("Item berhasil dihapus dari LIVE COLLECTION. Discord gagal diperbarui: "+result.listing_error);return}
+  msg(name+" berhasil dihapus dari LIVE COLLECTION dan listing Discord diperbarui.");
+ }catch(error){msg(error.message);buttons.forEach(button=>{button.disabled=false})}
 }
 async function saveLimitedListingSettings(){
  await api("/api/limited-listing/settings","POST",{channel_id:$("limited_listing_channel_id").value,user_id:$("rolimons_user_id").value});
