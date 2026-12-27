@@ -76,7 +76,7 @@ const renderNode=n=>{
   case 1:return '<div class="v2-actions">'+children+'</div>';
   case 2:return '<button class="v2-button" disabled>'+esc(n.label||"Button")+'</button>';
   case 11:return '<div class="v2-thumbnail size-'+Number(n.size||0)+'">'+(n.media?.url?'<img src="'+esc(n.media.url)+'" alt="'+esc(n.description||"")+'">':'Thumbnail')+'</div>';
-  case 12:return '<div class="v2-gallery">'+(n.items||[]).map(i=>'<img src="'+esc(i.media?.url||"")+'" alt="'+esc(i.description||"")+'">').join("")+'</div>';
+  case 12:return '<div class="v2-gallery">'+(n.items||[]).map(i=>'<img loading="lazy" src="'+esc(i.media?.url||"")+'" alt="'+esc(i.description||"Media Gallery item")+'">').join("")+'</div>';
   case 13:return '<div class="v2-file">▧ '+esc(n.file?.url||"Attachment")+'</div>';
   case 24:return '<div class="v2-collapse">'+(n.items||[]).map(item=>'<details '+(item.expanded?'open':'')+'><summary>'+esc(item.label||"Details")+'</summary>'+(item.description?'<p class="muted">'+esc(item.description)+'</p>':'')+(Array.isArray(item.components)?item.components.map(renderNode).join(''):'')+'</details>').join('')+'</div>';
   case 25:return '<div class="v2-overflow"><button class="v2-button" disabled>⋯ '+esc(n.placeholder||"More options")+'</button>'+(Array.isArray(n.groups)?n.groups.map(g=>'<div class="v2-overflow-group">'+(g.label?'<small>'+esc(g.label)+'</small>':'')+(Array.isArray(g.components)?g.components.map(renderNode).join(''):'')+'</div>').join(''):'')+'</div>';
@@ -96,7 +96,7 @@ const renderNode=n=>{
  }
 };
 const preview=()=>{
- let payload;try{payload=parsePayload($("v2Json").value);$("v2Validation").textContent="JSON valid · Flag 32768 · "+payload.components.length+" komponen tingkat atas";$("v2Validation").className="status good"}
+ let payload;try{payload=parsePayload($("v2Json").value);$("v2Validation").textContent="JSON terbaca · Flag 32768 · "+payload.components.length+" komponen tingkat atas";$("v2Validation").className="status good"}
  catch(e){$("v2Validation").textContent=e.message;$("v2Validation").className="status error";$("v2Preview").innerHTML='<div class="muted">Perbaiki JSON untuk melihat preview.</div>';return}
  $("v2Preview").innerHTML=payload.components.map(renderNode).join("");
  $("v2Send").textContent=editing?"Perbarui pesan Discord":"Kirim pesan";
@@ -185,7 +185,7 @@ const renderProperties=()=>{
  const controls=fields.map(([k,v])=>{
   const id="v2-prop-"+k,label='<label class="label" for="'+esc(id)+'">'+esc(k.replace(/_/g," "))+'</label>',complex=v!==null&&typeof v==="object";
   if(typeof v==="boolean")return '<div class="v2-property-row">'+label+'<label class="check"><input id="'+esc(id)+'" type="checkbox" data-prop="'+esc(k)+'" data-kind="boolean" '+(v?'checked':'')+'><span>'+(v?'Aktif':'Nonaktif')+'</span></label></div>';
-  if(k==="accent_color")return '<div class="v2-property-row">'+label+'<input id="'+esc(id)+'" type="color" data-prop="'+esc(k)+'" data-kind="color" value="#'+Number(v||5793266).toString(16).padStart(6,"0")+'"></div>';
+  if(k==="accent_color")return '<div class="v2-property-row">'+label+'<input id="'+esc(id)+'" type="color" data-prop="'+esc(k)+'" data-kind="color" value="#'+Number(v??5793266).toString(16).padStart(6,"0")+'"></div>';
   if(complex)return '<div class="v2-property-row">'+label+'<textarea id="'+esc(id)+'" data-prop="'+esc(k)+'" data-kind="json" rows="4" spellcheck="false">'+esc(JSON.stringify(v,null,2))+'</textarea></div>';
   if(k==="content"||k==="description")return '<div class="v2-property-row">'+label+'<textarea id="'+esc(id)+'" data-prop="'+esc(k)+'" data-kind="string" rows="'+(k==="content"?5:2)+'">'+esc(String(v??""))+'</textarea></div>';
   const inputType=typeof v==="number"?"number":k==="url"?"url":"text";
