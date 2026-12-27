@@ -25,6 +25,21 @@ export async function discordApi(path, token, options = {}) {
   return body ? JSON.parse(body) : null;
 }
 
+export async function listGuildTextChannels(env) {
+  const guildId = String(env?.DISCORD_GUILD_ID || "").trim();
+  if (guildId.length < 15 || guildId.length > 22 || ![...guildId].every(char => char >= "0" && char <= "9")) {
+    throw new Error("DISCORD_GUILD_ID belum dikonfigurasi dengan Discord Server ID yang valid.");
+  }
+  const [guild, channels] = await Promise.all([
+    discordApi(`/guilds/${guildId}`, env.DISCORD_BOT_TOKEN),
+    discordApi(`/guilds/${guildId}/channels`, env.DISCORD_BOT_TOKEN)
+  ]);
+  return (channels || [])
+    .filter(channel => channel.type === 0 || channel.type === 5)
+    .map(channel => ({ id: String(channel.id), name: String(channel.name || "channel"), guildId, guildName: String(guild.name || "Discord Server") }))
+    .sort((a, b) => a.name.localeCompare(b.name, "id"));
+}
+
 export async function registerCommands(env, commands) {
   if (!env.DISCORD_APPLICATION_ID || !env.DISCORD_BOT_TOKEN || !env.DISCORD_GUILD_ID) {
     throw new Error("DISCORD_APPLICATION_ID, DISCORD_BOT_TOKEN, dan DISCORD_GUILD_ID wajib diisi.");

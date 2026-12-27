@@ -1,7 +1,7 @@
 import { verifyDiscordRequest, signSession, verifySessionCookie } from "./security.js";
 import { listLimitedInventory, saveLimitedItem, publishLimitedListing, isLimitedListingStale } from "./rolimons.js";
 import { syncRobloxInventory } from "./roblox-inventory.js";
-import { registerCommands, upsertDashboard, discordApi } from "./discord.js";
+import { registerCommands, upsertDashboard, discordApi, listGuildTextChannels } from "./discord.js";
 import { buildDashboardEmbed, dashboardData, rupiah, syncMemberCount } from "./store.js";
 import { verifyUserPassword } from "./users.js";
 import { applyAccountRuntimeConfig, handleAccountAuth, handleAccountApi } from "./account-v2.js";
@@ -32,7 +32,8 @@ function cookieValue(request, name) {
 async function adminAuth(request, env) {
   const session = await verifySessionCookie(cookieValue(request, "rscs_session"), env.ADMIN_SESSION_SECRET);
   if (!session || !["owner", "admin", "staff"].includes(session.role)) return null;
-  if (session.auth_method !== "discord" || !/^\\d{15,22}$/.test(String(session.discord_id || ""))) return session;
+  const discordIdValid = String(session.discord_id || "").length >= 15 && String(session.discord_id || "").length <= 22 && [...String(session.discord_id || "")].every(char => char >= "0" && char <= "9");
+  if (session.auth_method !== "discord" || !discordIdValid) return session;
 
   const discordId = String(session.discord_id);
   const owner = await env.DB.prepare("SELECT value FROM settings WHERE key='owner_discord_id'").first();
@@ -80,6 +81,14 @@ async function adminApi(request, env, url) {
   if (!session) return json({ error:"Sesi admin tidak valid." }, 401);
   const accountResponse = await handleAccountApi(request, env, url, session);
   if (accountResponse) return accountResponse;
+  if (url.pathname === "/api/discord/channels" && request.method === "GET") {
+    try {
+      const channels = await listGuildTextChannels(env);
+      return json({ ok: true, guildId: String(env.DISCORD_GUILD_ID || ""), channels });
+    } catch (error) {
+      return json({ error: error.message || "Daftar channel Discord gagal dimuat." }, 502);
+    }
+  }
   const ownerOnly = ["/api/rolimons/sync","/api/limited-inventory/sync","/api/limited-listing/settings","/api/limited-listing/publish","/api/limited-inventory/price","/api/bot-chat/search","/api/bot-chat/send","/api/storefront/menu/publish","/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes","/api/storefront/menu/sync","/api/storefront/claim-panel/sync","/api/ui-config","/api/services","/api/payment-methods","/api/account/config","/api/account/users"];
   if (ownerOnly.some(path => url.pathname === path || url.pathname.startsWith(path + "/")) && !["owner","admin"].includes(session.role)) {
     return json({error:"Akses ditolak. Hanya owner/admin yang dapat mengubah konfigurasi ini."},403);
@@ -107,8 +116,14 @@ async function adminApi(request, env, url) {
     const body=await request.json().catch(()=>({}));
     const channel=String(body.channel_id||"").trim();
     const userId=String(body.user_id||"3181935827").trim();
-    if(!/^\d{15,22}$/.test(channel)) return json({error:"Limited Listing Channel ID harus berisi 15-22 digit."},400);
+    if(!/^\d{15,22}$/.test(channel)) return json({error:"Pilih channel Discord yang valid."},400);
     if(!/^\d{1,20}$/.test(userId)) return json({error:"Rolimons User ID tidak valid."},400);
+    let availableChannels;
+    try { availableChannels = await listGuildTextChannels(env); }
+    catch (error) { return json({error:error.message || "Tidak dapat memverifikasi channel pada Guild ID aktif."},502); }
+    if (!availableChannels.some(item => item.id === channel)) {
+      return json({error:"Channel tidak termasuk Guild ID yang sedang dikonfigurasi. Muat ulang daftar channel."},400);
+    }
     await env.DB.batch([
       env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('limited_listing_channel_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(channel),
       env.DB.prepare("INSERT INTO settings(key,value,updated_at) VALUES('rolimons_user_id',?,CURRENT_TIMESTAMP) ON CONFLICT(key) DO UPDATE SET value=excluded.value,updated_at=CURRENT_TIMESTAMP").bind(userId),

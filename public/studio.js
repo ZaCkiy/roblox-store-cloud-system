@@ -208,8 +208,11 @@ const api=async body=>{const r=await fetch("/api/studio",body?{method:"POST",hea
 const refresh=async()=>{
  const d=await api();messages=d.messages||[];channels=d.channels||[];
  const keep=$("sCh").value;
- $("sCh").innerHTML=channels.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+'</option>').join("");
- if(keep)$("sCh").value=keep;
+ if(window.DCStoreChannelSelect) window.DCStoreChannelSelect.render($("sCh"),channels,keep,"Pilih channel Discord");
+ else {
+  $("sCh").innerHTML='<option value="">Pilih channel Discord</option>'+channels.map(c=>'<option value="'+esc(c.id)+'">'+esc((c.guildName?c.guildName+" · ":"")+"#"+c.name)+'</option>').join("");
+  $("sCh").value=channels.some(c=>String(c.id)===String(keep))?keep:"";
+ }
  $("sList").innerHTML=messages.map(m=>'<article class="studio-history-item"><div><b>'+esc(m.destination_type==="user"?"DM User":"# Channel")+'</b><div class="muted">'+esc(m.content||"Components V2 message")+'</div><small class="muted">'+(m.error?"Gagal: "+esc(m.error):m.next_at?"Terjadwal "+new Date(m.next_at).toLocaleString("id-ID"):m.message_id?"Terkirim":"Draft")+'</small></div><div class="row"><button class="secondary" data-edit="'+esc(m.id)+'">Edit</button><button class="danger" data-del="'+esc(m.id)+'">Hapus</button></div></article>').join("")||'<p class="muted">Belum ada pesan.</p>';
 };
 const reset=()=>{editing=null;components=[];selectedPath=[];$("v2Json").value=JSON.stringify({flags:V2,components:[{type:10,content:"**Pesan baru DC STORE**"}]},null,2);$("sDest").value="channel";$("destinationChannel").classList.remove("hidden");$("destinationUser").classList.add("hidden");$("sCh").disabled=false;$("sAt").value="";$("sRep").value="0";preview()};
@@ -235,7 +238,7 @@ document.querySelector("#app").insertAdjacentHTML("beforeend",`
  <div class="studio-layout">
   <div class="card studio-editor">
    <label class="label" for="sDest">Kirim ke</label><select id="sDest"><option value="channel">Saluran Discord</option><option value="user">User / Direct Message</option></select>
-   <div id="destinationChannel"><label class="label" for="sCh">Saluran tujuan</label><select id="sCh"></select></div>
+   <div id="destinationChannel"><label class="label" for="sCh">Saluran tujuan</label><select id="sCh" data-discord-channel data-channel-status="studioChannelStatus"></select><small id="studioChannelStatus" class="muted" role="status" aria-live="polite">Channel dari Guild aktif.</small></div>
    <div id="destinationUser" class="hidden"><div id="botChatMount"></div></div>
    <div class="studio-section-heading"><div><h3>✎ Editor Components V2</h3><p class="muted">Tambahkan komponen atau edit struktur JSON secara langsung.</p></div><button class="secondary" id="toggleImport">Import JSON</button></div>
    <div id="importPanel" class="import-panel hidden"><label class="label" for="importJson">Paste JSON dari BuildCompose atau Discord</label><textarea id="importJson" rows="8" spellcheck="false" placeholder='{"flags":32768,"components":[{"type":10,"content":"Hello"}]}'></textarea><div class="row"><button id="applyImport">Terapkan JSON</button><button class="secondary" id="closeImport">Tutup</button></div></div>
@@ -284,4 +287,5 @@ const base=window.tab;
 window.tab=n=>{if(n==="botChat")n="studio";if(n!=="studio"){base(n);$("panel-studio").classList.add("hidden");return}base("home");$("panel-home").classList.add("hidden");$("panel-botChat").classList.add("hidden");$("panel-studio").classList.remove("hidden");document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x.dataset.tab==="studio"));refresh().catch(e=>notice(e.message))};
 $("v2Json").value=JSON.stringify({flags:V2,components:[{type:10,content:"**DC STORE**\\nSelamat datang."}]},null,2);preview();
 if(!botPanel?.classList.contains("hidden"))botPanel.classList.add("hidden");
+document.addEventListener("dcstore:guild-changed",()=>refresh().catch(e=>notice(e.message)));
 })();
