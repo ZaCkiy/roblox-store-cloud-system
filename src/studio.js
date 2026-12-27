@@ -21,23 +21,57 @@ export function normalizeComponentsV2(input) {
   if (!Number.isInteger(flags) || (flags & COMPONENTS_V2) !== COMPONENTS_V2) throw new Error("Message flag IS_COMPONENTS_V2 (32768) wajib aktif.");
   const result = { flags, components: payload.components, allowed_mentions: payload.allowed_mentions || { parse: [] } };
   const count = { value: 0 }, chars = { value: 0 };
-  const walk = nodes => {
+  const walk = (nodes, parentType = null) => {
     if (!Array.isArray(nodes)) throw new Error("Daftar child components harus berupa array.");
     for (const node of nodes) {
       if (!node || typeof node !== "object" || Array.isArray(node) || !Number.isInteger(Number(node.type))) throw new Error("Setiap component harus berupa object dengan type angka.");
       const type = Number(node.type);
       count.value++;
       if (count.value > MAX_COMPONENTS) throw new Error("Components V2 maksimal 40 component.");
-      if (type === 10) chars.value += String(node.content || "").length;
+      if (type === 10) {
+        if (typeof node.content !== "string" || !node.content.length) throw new Error("Text Display wajib memiliki content.");
+        chars.value += node.content.length;
+      }
+      const allowedParents = {
+        1: [null, 17, 24], 2: [1, 9], 3: [1], 5: [1], 6: [1], 7: [1], 8: [1],
+        9: [null, 17, 24], 10: [null, 17, 9, 24], 11: [9], 12: [null, 17, 24],
+        13: [null, 17, 24], 14: [null, 17, 24], 17: [null], 24: [null, 17],
+        25: [1, 9], 26: [25]
+      };
+      if (!allowedParents[type]) throw new Error("Component type " + type + " tidak didukung untuk pesan Components V2.");
+      if (!allowedParents[type].includes(parentType)) throw new Error("Component type " + type + " tidak valid di dalam " + (parentType ?? "root") + ".");
+      if (type === 1) {
+        if (!Array.isArray(node.components) || node.components.length < 1 || node.components.length > 5) throw new Error("Action Row harus memiliki 1 sampai 5 komponen.");
+        const childTypes = node.components.map(child => Number(child?.type));
+        const selectTypes = [3, 5, 6, 7, 8];
+        if (childTypes.some(child => ![2, 25, ...selectTypes].includes(child))) throw new Error("Action Row hanya boleh berisi Button, Overflow Menu, atau satu Select Menu.");
+        if (childTypes.some(child => selectTypes.includes(child)) && childTypes.length !== 1) throw new Error("Select Menu harus menjadi satu-satunya komponen dalam Action Row.");
+        walk(node.components, type);
+        continue;
+      }
+      if (type === 9) {
+        if (!Array.isArray(node.components) || node.components.length < 1 || node.components.length > 3 || node.components.some(child => Number(child?.type) !== 10)) throw new Error("Section harus memiliki 1 sampai 3 Text Display.");
+        if (!node.accessory || ![2, 11, 25].includes(Number(node.accessory.type))) throw new Error("Section wajib memiliki accessory Button, Thumbnail, atau Overflow Menu.");
+        walk(node.components, type);
+        walk([node.accessory], type);
+        continue;
+      }
+      if (type === 17) {
+        const allowed = [1, 9, 10, 12, 13, 14, 24];
+        if (!Array.isArray(node.components) || node.components.length < 1 || node.components.length > 10 || node.components.some(child => !allowed.includes(Number(child?.type)))) throw new Error("Container harus memiliki 1 sampai 10 child components yang didukung.");
+        walk(node.components, type);
+        continue;
+      }
       if (type === 24) {
         if (!Array.isArray(node.items) || node.items.length < 1 || node.items.length > 10) throw new Error("Collapsible harus memiliki 1 sampai 10 items.");
         for (const item of node.items) {
           if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Setiap Collapsible item harus berupa object.");
           if (typeof item.label !== "string" || item.label.length < 1 || item.label.length > 100) throw new Error("Label Collapsible item harus 1 sampai 100 karakter.");
-          if (item.description != null && (typeof item.description !== "string" || item.description.length > 100)) throw new Error("Deskripsi Collapsible item maksimal 100 karakter.");
+          if (item.description != null && (typeof item.description !== "string" || item.description.length < 1 || item.description.length > 100)) throw new Error("Deskripsi Collapsible item harus 1 sampai 100 karakter.");
           if (item.expanded != null && typeof item.expanded !== "boolean") throw new Error("expanded pada Collapsible item harus boolean.");
-          if (!Array.isArray(item.components) || item.components.length < 1) throw new Error("Collapsible item harus memiliki child components.");
-          walk(item.components);
+          const allowed = [1, 9, 10, 12, 13, 14];
+          if (!Array.isArray(item.components) || item.components.length < 1 || item.components.some(child => !allowed.includes(Number(child?.type)))) throw new Error("Collapsible item harus memiliki child components yang valid.");
+          walk(item.components, type);
         }
         continue;
       }
@@ -46,22 +80,34 @@ export function normalizeComponentsV2(input) {
         let menuItems = 0;
         for (const group of node.groups) {
           if (!group || typeof group !== "object" || Array.isArray(group)) throw new Error("Setiap Overflow Menu group harus berupa object.");
-          if (group.label != null && (typeof group.label !== "string" || group.label.length > 80)) throw new Error("Label Overflow Menu group maksimal 80 karakter.");
-          if (!Array.isArray(group.components) || group.components.length < 1) throw new Error("Overflow Menu group harus memiliki Menu Action Items.");
+          if (group.label != null && (typeof group.label !== "string" || group.label.length < 1 || group.label.length > 80)) throw new Error("Label Overflow Menu group harus 1 sampai 80 karakter.");
+          if (!Array.isArray(group.components) || group.components.length < 1 || group.components.length > 8) throw new Error("Overflow Menu group harus memiliki 1 sampai 8 Menu Action Items.");
           menuItems += group.components.length;
           if (group.components.some(item => Number(item?.type) !== 26)) throw new Error("Overflow Menu group hanya boleh berisi Menu Action Item (type 26).");
-          walk(group.components);
+          walk(group.components, type);
         }
         if (menuItems > 8) throw new Error("Overflow Menu maksimal 8 Menu Action Items.");
         continue;
       }
-      if (type === 12) {
-        if (!Array.isArray(node.items) || node.items.length < 1 || node.items.length > 10) throw new Error("Media Gallery harus memiliki 1 sampai 10 items.");
-        continue;
+      if (type === 2) {
+        const style = Number(node.style);
+        if (![1, 2, 3, 4, 5, 6].includes(style)) throw new Error("Button style harus 1 sampai 6.");
+        if (node.label != null && (typeof node.label !== "string" || node.label.length > 80)) throw new Error("Label Button maksimal 80 karakter.");
+        if (style === 5 && (!node.url || node.custom_id != null)) throw new Error("Link Button wajib memiliki url dan tidak boleh memiliki custom_id.");
+        if (style === 6 && (!node.sku_id || node.custom_id != null || node.url != null)) throw new Error("Premium Button wajib memiliki sku_id.");
+        if (style >= 1 && style <= 4 && (!node.custom_id || node.url != null)) throw new Error("Button aksi wajib memiliki custom_id dan tidak boleh memiliki url.");
       }
-      if (Array.isArray(node.components)) walk(node.components);
-      if (node.accessory && typeof node.accessory === "object") walk([node.accessory]);
+      if (type === 26) {
+        const style = Number(node.style ?? 1);
+        if (typeof node.label !== "string" || node.label.length < 1 || node.label.length > 80) throw new Error("Label Menu Action Item harus 1 sampai 80 karakter.");
+        if (![1, 2, 3].includes(style)) throw new Error("Menu Action Item style harus 1 sampai 3.");
+        if (style === 3 && (!node.url || node.custom_id != null)) throw new Error("Link Menu Action Item wajib memiliki url.");
+        if (style !== 3 && (!node.custom_id || node.url != null)) throw new Error("Menu Action Item aksi wajib memiliki custom_id.");
+      }
+      if (type === 11 && node.size != null && ![0, 1, 2, 3, 4].includes(Number(node.size))) throw new Error("Thumbnail size harus 0 sampai 4.");
+      if (type === 12 && (!Array.isArray(node.items) || node.items.length < 1 || node.items.length > 10)) throw new Error("Media Gallery harus memiliki 1 sampai 10 items.");
     }
+    if (chars.value > MAX_TEXT) throw new Error("Total teks Text Display maksimal 4.000 karakter.");
   };
   walk(result.components);
   if (chars.value > MAX_TEXT) throw new Error("Total teks Text Display maksimal 4.000 karakter.");
