@@ -26,7 +26,7 @@ const parsePayload=raw=>{
 };
 const renderNode=n=>{
  if(!n||typeof n!=="object")return "";
- const children=Array.isArray(n.components)?n.components.map(renderNode).join(""):"";
+ const nested=Array.isArray(n.components)?n.components:Array.isArray(n.items)?n.items:[];const children=nested.map(renderNode).join("");
  switch(Number(n.type)){
   case 17:return '<div class="v2-container" style="'+(n.accent_color?'border-left:4px solid #'+Number(n.accent_color).toString(16):'')+'">'+children+'</div>';
   case 10:return '<div class="v2-text">'+esc(n.content||"").replace(/\n/g,"<br>").replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/\*(.+?)\*/g,"<i>$1</i>").replace(/__(.+?)__/g,"<u>$1</u>")+'</div>';
@@ -38,7 +38,14 @@ const renderNode=n=>{
   case 12:return '<div class="v2-gallery">'+(n.items||[]).map(i=>'<img src="'+esc(i.media?.url||"")+'" alt="'+esc(i.description||"")+'">').join("")+'</div>';
   case 13:return '<div class="v2-file">▧ '+esc(n.file?.url||"Attachment")+'</div>';
   case 24:return '<details class="v2-collapse"><summary>'+esc(n.label||"Details")+'</summary>'+children+'</details>';
-  case 25:return '<div class="v2-actions">⋯ '+esc(n.placeholder||"More options")+'</div>';
+  case 25:return '<div class="v2-actions">⋯ '+esc(n.placeholder||"More options")+'</div>'+children;
+  case 18:return '<div class="v2-unknown">User Select · '+esc(n.placeholder||"Select user")+'</div>';
+  case 19:return '<div class="v2-unknown">Role Select · '+esc(n.placeholder||"Select role")+'</div>';
+  case 20:return '<div class="v2-unknown">Mentionable Select · '+esc(n.placeholder||"Select mentionable")+'</div>';
+  case 21:return '<div class="v2-unknown">Channel Select · '+esc(n.placeholder||"Select channel")+'</div>';
+  case 22:return '<div class="v2-unknown">Section accessory</div>';
+  case 23:return '<div class="v2-unknown">Text Input · '+esc(n.label||"Input")+'</div>';
+  case 26:return '<button class="v2-button" disabled>'+esc(n.label||n.title||"Menu Action")+'</button>';
   default:return '<div class="v2-unknown">Component type '+esc(n.type)+'</div>';
  }
 };
