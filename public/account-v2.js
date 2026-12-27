@@ -88,15 +88,18 @@
 
   const header = document.querySelector("#app header");
   if (header && !document.getElementById("accountHeaderProfile")) {
-    const profile = document.createElement("button");
-    profile.type = "button";
+    const profile = document.createElement("details");
     profile.id = "accountHeaderProfile";
-    profile.className = "account-header-profile";
-    profile.innerHTML = '<span class="account-header-avatar">DS</span><span><strong>Account</strong><small>Profile & settings</small></span>';
-    profile.addEventListener("click", () => window.tab("account"));
+    profile.className = "account-profile-menu";
+    profile.innerHTML = '<summary class="account-header-profile"><span class="account-header-avatar">DS</span><span class="account-header-copy"><strong>Account</strong><small>Profile & settings</small></span><span class="account-menu-chevron" aria-hidden="true">⌄</span></summary><div class="account-profile-dropdown"><button type="button" data-profile-settings>Account & Configuration</button><button type="button" data-profile-logout>Logout</button></div>';
+    profile.querySelector("[data-profile-settings]").addEventListener("click", () => {
+      profile.open = false;
+      window.tab("account");
+    });
+    profile.querySelector("[data-profile-logout]").addEventListener("click", () => window.logout());
     const logout = header.querySelector('button[onclick*="logout"]');
-    if (logout) logout.insertAdjacentElement("beforebegin", profile);
-    else header.append(profile);
+    if (logout) logout.hidden = true;
+    header.append(profile);
   }
 
   const showMessage = (id, message, bad = false) => {
