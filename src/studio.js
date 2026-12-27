@@ -55,16 +55,16 @@ async function ensureSchema(env) {
 }
 
 async function channels(env) {
-  const out = [];
-  for (const g of await call(env, "/users/@me/guilds", "GET"))
-    for (const c of await call(env, `/guilds/${g.id}/channels`, "GET"))
-      if (c.type === 0 || c.type === 5) out.push({ id: c.id, name: `${g.name} · #${c.name}` });
-  return out;
+  if (!/^\\d{15,22}$/.test(String(env.DISCORD_GUILD_ID || ""))) throw new Error("DISCORD_GUILD_ID belum dikonfigurasi.");
+  const guild = await call(env, `/guilds/${env.DISCORD_GUILD_ID}`, "GET");
+  const list = await call(env, `/guilds/${env.DISCORD_GUILD_ID}/channels`, "GET");
+  return (list || []).filter(channel => channel.type === 0 || channel.type === 5)
+    .map(channel => ({ id: channel.id, name: `${guild.name} · #${channel.name}` }));
 }
 
 async function sendDiscordMessage(env, m, body) {
   let channelId = m.channel_id;
-  if (m.destination_type === "user") {
+  if (m.destination_type === "user" && !m.message_id) {
     const dm = await call(env, "/users/@me/channels", "POST", { recipient_id: m.recipient_id });
     channelId = dm.id;
   }
