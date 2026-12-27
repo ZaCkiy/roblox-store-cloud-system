@@ -121,8 +121,8 @@ button[aria-busy=true]{cursor:progress;pointer-events:none}button[aria-busy=true
 #panel-studio .v2-tree-node{min-width:0;flex-wrap:wrap}
 #panel-studio .v2-tree-select{min-height:44px}
 #panel-studio .v2-tree-add{display:flex;gap:8px;align-items:center;flex:1 0 100%;padding:4px 0 2px calc(10px + var(--depth)*16px)}
-#panel-studio .v2-tree-add select{min-width:0;max-width:220px;min-height:40px;padding:8px 10px;font-size:12px}
-#panel-studio .v2-tree-add button{min-height:40px;padding:8px 12px;font-size:12px}
+#panel-studio .v2-tree-add select{min-width:0;max-width:220px;min-height:44px;padding:8px 10px;font-size:12px}
+#panel-studio .v2-tree-add button{min-height:44px;padding:8px 12px;font-size:12px}
 #panel-studio .v2-properties-heading{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:10px}
 #panel-studio .v2-properties-heading h4{margin:0 0 4px}
 #panel-studio .v2-properties-heading .muted{margin:0}
