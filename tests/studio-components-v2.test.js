@@ -38,7 +38,7 @@ test("enforces the 40 component and 4000 combined Text Display character limits"
 
 test("validates nested components and counts their text", () => {
   assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 17, components: [{ type: 10, content: "x".repeat(4001) }] }] }), /4.000 karakter/i);
-  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 17, components: [{ content: "missing type" }] }] }), /type angka/i);
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 17, components: [{ content: "missing type" }] }] }), /type angka|Container harus memiliki/i);
 });
 
 test("accepts BuildCompose Collapsible item wrappers and validates their nested components", () => {
@@ -56,13 +56,13 @@ test("accepts BuildCompose Overflow Menu groups using components and counts menu
     { components: [{ type: 26, style: 2, label: "Ban", custom_id: "ban" }] }
   ] }] }] };
   assert.deepEqual(normalizeComponentsV2(input).components, input.components);
-  const tooMany = { flags: 32768, components: [{ type: 25, groups: [{ components: Array.from({ length: 9 }, (_, i) => ({ type: 26, label: "Action " + i, custom_id: "action_" + i })) }] }] };
-  assert.throws(() => normalizeComponentsV2(tooMany), /maksimal 8/i);
+  const tooMany = { flags: 32768, components: [{ type: 1, components: [{ type: 25, groups: [{ components: Array.from({ length: 9 }, (_, i) => ({ type: 26, label: "Action " + i, custom_id: "action_" + i })) }] }] }] };
+  assert.throws(() => normalizeComponentsV2(tooMany), /maksimal 8|1 sampai 8/i);
 });
 
 test("counts Collapsible and Overflow components correctly against the 40 component ceiling", () => {
   const components = Array.from({ length: 39 }, () => ({ type: 10, content: "x" }));
-  components.push({ type: 25, groups: [{ components: [{ type: 26, label: "Action", custom_id: "action" }] }] });
+  components.push({ type: 1, components: [{ type: 25, groups: [{ components: [{ type: 26, label: "Action", custom_id: "action" }] }] }] });
   assert.throws(() => normalizeComponentsV2({ flags: 32768, components }), /40 component/i);
 });
 
@@ -71,4 +71,27 @@ test("accepts the configured Discord guild ID and rejects malformed values", asy
   assert.equal(resolveDiscordGuildId({ DISCORD_GUILD_ID: "1584584332683644940" }), "1584584332683644940");
   assert.throws(() => resolveDiscordGuildId({ DISCORD_GUILD_ID: "" }), /DISCORD_GUILD_ID/i);
   assert.throws(() => resolveDiscordGuildId({ DISCORD_GUILD_ID: "not-a-snowflake" }), /DISCORD_GUILD_ID/i);
+});
+
+
+test("accepts BuildCompose nested layout including Collapsible in Container and Overflow accessory in Section", () => {
+  const input = { flags: 32768, components: [
+    { type: 17, components: [
+      { type: 24, items: [{ label: "More", components: [{ type: 10, content: "Details" }] }] }
+    ] },
+    { type: 9, components: [{ type: 10, content: "Section title" }], accessory: {
+      type: 25, groups: [{ label: "Actions", components: [{ type: 26, style: 1, label: "Open", custom_id: "open_action" }] }]
+    } }
+  ] };
+  assert.deepEqual(normalizeComponentsV2(input).components, input.components);
+});
+
+test("rejects invalid Action Row mixtures, unsupported nesting, and invalid component placement", () => {
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 25, groups: [{ components: [{ type: 26, label: "Open", custom_id: "open" }] }] }] }), /tidak valid di dalam root/i);
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 1, components: [
+    { type: 3, custom_id: "select", options: [{ label: "A", value: "a" }] },
+    { type: 2, style: 1, label: "Button", custom_id: "button" }
+  ] }] }), /Select Menu harus menjadi satu-satunya/i);
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 1, components: Array.from({ length: 6 }, (_, i) => ({ type: 2, style: 1, label: "B" + i, custom_id: "b" + i })) }] }), /1 sampai 5/i);
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 9, components: [{ type: 10, content: "Text" }], accessory: { type: 11, media: { url: "https://example.com/image.png" }, size: 5 } }] }), /Thumbnail size/i);
 });

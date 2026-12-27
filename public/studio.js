@@ -75,8 +75,8 @@ const renderNode=n=>{
   case 9:return '<div class="v2-section">'+children+(n.accessory?renderNode(n.accessory):"")+'</div>';
   case 1:return '<div class="v2-actions">'+children+'</div>';
   case 2:return '<button class="v2-button" disabled>'+esc(n.label||"Button")+'</button>';
-  case 11:return '<div class="v2-thumbnail">'+(n.media?.url?'<img src="'+esc(n.media.url)+'" alt="'+esc(n.description||"")+'">':'Thumbnail')+'</div>';
-  case 12:return '<div class="v2-gallery">'+(n.items||[]).map(i=>'<img src="'+esc(i.media?.url||"")+'" alt="'+esc(i.description||"")+'">').join("")+'</div>';
+  case 11:return '<div class="v2-thumbnail size-'+Number(n.size||0)+'">'+(n.media?.url?'<img src="'+esc(n.media.url)+'" alt="'+esc(n.description||"")+'">':'Thumbnail')+'</div>';
+  case 12:return '<div class="v2-gallery">'+(n.items||[]).map(i=>'<img loading="lazy" src="'+esc(i.media?.url||"")+'" alt="'+esc(i.description||"Media Gallery item")+'">').join("")+'</div>';
   case 13:return '<div class="v2-file">▧ '+esc(n.file?.url||"Attachment")+'</div>';
   case 24:return '<div class="v2-collapse">'+(n.items||[]).map(item=>'<details '+(item.expanded?'open':'')+'><summary>'+esc(item.label||"Details")+'</summary>'+(item.description?'<p class="muted">'+esc(item.description)+'</p>':'')+(Array.isArray(item.components)?item.components.map(renderNode).join(''):'')+'</details>').join('')+'</div>';
   case 25:return '<div class="v2-overflow"><button class="v2-button" disabled>⋯ '+esc(n.placeholder||"More options")+'</button>'+(Array.isArray(n.groups)?n.groups.map(g=>'<div class="v2-overflow-group">'+(g.label?'<small>'+esc(g.label)+'</small>':'')+(Array.isArray(g.components)?g.components.map(renderNode).join(''):'')+'</div>').join(''):'')+'</div>';
@@ -86,12 +86,17 @@ const renderNode=n=>{
   case 21:return '<div class="v2-unknown">Channel Select · '+esc(n.placeholder||"Select channel")+'</div>';
   case 22:return '<div class="v2-unknown">Section accessory</div>';
   case 23:return '<div class="v2-unknown">Text Input · '+esc(n.label||"Input")+'</div>';
+  case 3:return '<div class="v2-select">▾ '+esc(n.placeholder||"Pilih opsi")+'<small>'+(n.options||[]).map(o=>esc(o.label||o.value)).join(" · ")+'</small></div>';
+  case 5:return '<div class="v2-select">▾ '+esc(n.placeholder||"Pilih user")+'</div>';
+  case 6:return '<div class="v2-select">▾ '+esc(n.placeholder||"Pilih role")+'</div>';
+  case 7:return '<div class="v2-select">▾ '+esc(n.placeholder||"Pilih mentionable")+'</div>';
+  case 8:return '<div class="v2-select">▾ '+esc(n.placeholder||"Pilih channel")+'</div>';
   case 26:return '<div class="v2-menu-action">'+esc(n.label||n.title||"Menu Action")+(n.description?'<small>'+esc(n.description)+'</small>':'')+'</div>';
   default:return '<div class="v2-unknown">Component type '+esc(n.type)+'</div>';
  }
 };
 const preview=()=>{
- let payload;try{payload=parsePayload($("v2Json").value);$("v2Validation").textContent="JSON valid · Flag 32768 · "+payload.components.length+" komponen tingkat atas";$("v2Validation").className="status good"}
+ let payload;try{payload=parsePayload($("v2Json").value);$("v2Validation").textContent="JSON terbaca · Flag 32768 · "+payload.components.length+" komponen tingkat atas";$("v2Validation").className="status good"}
  catch(e){$("v2Validation").textContent=e.message;$("v2Validation").className="status error";$("v2Preview").innerHTML='<div class="muted">Perbaiki JSON untuk melihat preview.</div>';return}
  $("v2Preview").innerHTML=payload.components.map(renderNode).join("");
  $("v2Send").textContent=editing?"Perbarui pesan Discord":"Kirim pesan";
@@ -102,34 +107,102 @@ const childList=n=>Number(n?.type)===24?(Array.isArray(n.items)?n.items:null):Nu
 const nodeAt=path=>{let list=parsePayload($("v2Json").value).components,node=null;for(const i of path){node=list?.[i];if(!node)return null;list=childList(node)}return node};
 const listAt=(root,path)=>{let list=root;for(const i of path.slice(0,-1)){const node=list?.[i];list=childList(node);if(!list)throw Error("Jalur komponen tidak valid.")}return list};
 const updateTree=fn=>{const p=parsePayload($("v2Json").value);fn(p);$("v2Json").value=JSON.stringify(p,null,2);renderStructure();preview()};
-const componentName=n=>n?.type==null?(n?.expanded!==undefined||n?.description!==undefined||(Array.isArray(n?.components)&&n.components.some(child=>Number(child?.type)!==26))?"Collapsible Item":"Overflow Group"):({1:"Action Row",2:"Button",9:"Section",10:"Text Display",11:"Thumbnail",12:"Media Gallery",13:"File",14:"Separator",17:"Container",24:"Collapsible",25:"Overflow Menu",26:"Menu Action Item"}[n.type]||"Component "+n.type);
-const renderStructure=()=>{
- const host=$("v2Structure");if(!host)return;
- let p;try{p=parsePayload($("v2Json").value)}catch{host.innerHTML='<p class="muted">JSON belum valid. Perbaiki atau import ulang.</p>';return}
- const render=(nodes,path=[])=>nodes.map((n,i)=>{const at=[...path,i],active=JSON.stringify(at)===JSON.stringify(selectedPath),label=n.content||n.label||n.placeholder||n.name||componentName(n);return '<div class="v2-tree-node '+(active?'selected':'')+'" style="--depth:'+path.length+'"><button type="button" class="v2-tree-select" data-select="'+at.join('.')+'" aria-pressed="'+(active?'true':'false')+'"><span class="v2-tree-type">'+esc(componentName(n))+'</span><span class="v2-tree-label">'+esc(String(label).slice(0,90))+'</span></button><div class="v2-tree-actions"><button type="button" data-up="'+at.join('.')+'" aria-label="Pindahkan '+esc(componentName(n))+' ke atas" title="Pindahkan ke atas" '+(i===0?'disabled':'')+'>↑</button><button type="button" data-down="'+at.join('.')+'" aria-label="Pindahkan '+esc(componentName(n))+' ke bawah" title="Pindahkan ke bawah" '+(i===nodes.length-1?'disabled':'')+'>↓</button><button type="button" data-remove="'+at.join('.')+'" aria-label="Hapus '+esc(componentName(n))+'" title="Hapus komponen">×</button></div></div>'+(childList(n)?render(childList(n),at):'')}).join("");
- host.innerHTML=render(p.components)||'<p class="muted">Belum ada komponen. Tambahkan komponen atau import JSON.</p>';
- renderProperties();
+const componentName=n=>n?.type==null?(n?.expanded!==undefined||n?.description!==undefined||(Array.isArray(n?.components)&&n.components.some(child=>Number(child?.type)!==26))?"Collapsible Item":"Overflow Group"):({1:"Action Row",2:"Button",3:"String Select",5:"User Select",6:"Role Select",7:"Mentionable Select",8:"Channel Select",9:"Section",10:"Text Display",11:"Thumbnail",12:"Media Gallery",13:"File",14:"Separator",17:"Container",24:"Collapsible",25:"Overflow Menu",26:"Menu Action Item"}[n.type]||"Component "+n.type);
+const childTypesFor=n=>{
+ if(Number(n?.type)===17)return ["text","section","separator","gallery","actionRow","file","collapsible"];
+ if(Number(n?.type)===9)return ["text"];
+ if(Number(n?.type)===1)return ["button","overflow","stringSelect","userSelect","roleSelect","mentionableSelect","channelSelect"];
+ if(Number(n?.type)===24)return ["item"];
+ if(Number(n?.type)===25)return ["group"];
+ if(n?.type==null&&Array.isArray(n?.components))return componentName(n)==="Overflow Group"?["menuAction"]:["text","section","separator","gallery","actionRow","file"];
+ return [];
+};
+const defaultNode=type=>{
+ const id="dc_"+Math.random().toString(36).slice(2,9);
+ if(type==="text")return {type:10,content:"Tulis isi pesan di sini."};
+ if(type==="separator")return {type:14,divider:true,spacing:1};
+ if(type==="container")return {type:17,accent_color:5793266,components:[{type:10,content:"**Judul Container**\nIsi container."}]};
+ if(type==="section")return {type:9,components:[{type:10,content:"Isi section."}],accessory:{type:11,media:{url:"https://cdn.discordapp.com/embed/avatars/0.png"},description:"Thumbnail",size:0}};
+ if(type==="actionRow")return {type:1,components:[{type:2,style:1,label:"Tombol",custom_id:id}]};
+ if(type==="button")return {type:2,style:5,label:"Buka tautan",url:"https://example.com"};
+ if(type==="gallery")return {type:12,items:[{media:{url:"https://cdn.discordapp.com/embed/avatars/0.png"},description:"Contoh gambar"}]};
+ if(type==="file")return {type:13,file:{url:"https://example.com/file.png"},name:"file.png"};
+ if(type==="collapsible")return {type:24,items:[{label:"Detail",expanded:true,components:[{type:10,content:"Konten yang dapat dibuka."}]}]};
+ if(type==="overflow")return {type:25,groups:[{label:"Tindakan",components:[{type:26,style:1,label:"Contoh tindakan",custom_id:id}]}]};
+ if(type==="stringSelect")return {type:3,custom_id:id,placeholder:"Pilih opsi",options:[{label:"Pilihan 1",value:"option_1"},{label:"Pilihan 2",value:"option_2"}]};
+ if(["userSelect","roleSelect","mentionableSelect","channelSelect"].includes(type))return {type:({userSelect:5,roleSelect:6,mentionableSelect:7,channelSelect:8})[type],custom_id:id,placeholder:"Pilih "+type.replace("Select","").toLowerCase()};
+ if(type==="menuAction")return {type:26,style:1,label:"Tindakan baru",custom_id:id};
+ return null;
+};
+const nodeIn=(root,path)=>{let list=root,node=null;for(const i of path){node=list?.[i];if(!node)return null;list=childList(node)}return node};
+const addComponent=(type,parentPath=null)=>{
+ const p=parsePayload($("v2Json").value||'{"flags":32768,"components":[]}');
+ let list=p.components;
+ if(parentPath){
+  const parent=nodeIn(p.components,parentPath);
+  if(!parent)throw Error("Pilih parent yang valid terlebih dahulu.");
+  if(type==="item"){
+   if(Number(parent.type)!==24)throw Error("Item hanya dapat ditambahkan ke Collapsible.");
+   if(parent.items.length>=10)throw Error("Collapsible maksimal 10 item.");
+   parent.items.push({label:"Item baru",expanded:false,components:[{type:10,content:"Konten item baru."}]});
+   selectedPath=parentPath.concat(parent.items.length-1);setPayload(p);return;
+  }
+  if(type==="group"){
+   if(Number(parent.type)!==25)throw Error("Grup hanya dapat ditambahkan ke Overflow Menu.");
+   if(parent.groups.length>=8)throw Error("Overflow Menu maksimal 8 grup.");
+   parent.groups.push({label:"Grup baru",components:[defaultNode("menuAction")]});
+   selectedPath=parentPath.concat(parent.groups.length-1);setPayload(p);return;
+  }
+  if(!Array.isArray(parent.components))throw Error("Komponen ini tidak menerima child.");
+  if(Number(parent.type)===17&&parent.components.length>=10)throw Error("Container maksimal 10 komponen.");
+  if(Number(parent.type)===9&&parent.components.length>=3)throw Error("Section maksimal 3 Text Display.");
+  if(Number(parent.type)===1){
+   const selectTypes=[3,5,6,7,8],current=parent.components.map(x=>Number(x.type)),next=Number(defaultNode(type)?.type);
+   if(selectTypes.includes(next)&&(current.length>0))throw Error("Action Row hanya dapat berisi satu Select Menu.");
+   if(!selectTypes.includes(next)&&current.some(x=>selectTypes.includes(x)))throw Error("Select Menu tidak dapat digabung dengan Button atau Overflow Menu.");
+   if(parent.components.length>=5)throw Error("Action Row maksimal 5 Button dan Overflow Menu.");
+  }
+  if(componentName(parent)==="Overflow Group"){
+   const menu=nodeIn(p.components,parentPath.slice(0,-1));
+   const total=(menu?.groups||[]).reduce((sum,g)=>sum+(g.components||[]).length,0);
+   if(total>=8)throw Error("Overflow Menu maksimal 8 Menu Action Item.");
+   if(parent.components.length>=8)throw Error("Satu grup maksimal 8 Menu Action Item.");
+  }
+  list=parent.components;
+ }
+ let node=defaultNode(type);
+ if(!node)throw Error("Jenis komponen belum didukung.");
+ if(["button","overflow","stringSelect","userSelect","roleSelect","mentionableSelect","channelSelect"].includes(type)&&!parentPath)node={type:1,components:[node]};
+ list.push(node);
+ selectedPath=parentPath?parentPath.concat(list.length-1):[list.length-1];
+ setPayload(p);
 };
 const renderProperties=()=>{
  const host=$("v2Properties");if(!host)return;
  let n;try{n=nodeAt(selectedPath)}catch{}
  if(!n){host.innerHTML='<p class="muted">Pilih komponen pada Message Structure untuk mengedit propertinya.</p>';return}
- const fields=Object.entries(n).filter(([k])=>!["components","items","groups"].includes(k));
- host.innerHTML='<h4>'+esc(componentName(n))+'</h4>'+fields.map(([k,v])=>{const complex=v!==null&&typeof v==="object";const value=complex?JSON.stringify(v,null,2):String(v??"");return '<label class="label" for="v2-prop-'+esc(k)+'">'+esc(k)+'</label>'+(complex?'<textarea id="v2-prop-'+esc(k)+'" data-prop="'+esc(k)+'" data-kind="json" rows="4">'+esc(value)+'</textarea>':'<input id="v2-prop-'+esc(k)+'" data-prop="'+esc(k)+'" value="'+esc(value)+'" data-kind="'+typeof v+'">')}).join("")+'<p class="muted">Edit properti langsung di sini. Komponen anak tetap tersedia pada Message Structure.</p>';
+ const fields=Object.entries(n).filter(([k])=>!["type","components","items","groups"].includes(k));
+ const controls=fields.map(([k,v])=>{
+  const id="v2-prop-"+k,label='<label class="label" for="'+esc(id)+'">'+esc(k.replace(/_/g," "))+'</label>',complex=v!==null&&typeof v==="object";
+  if(typeof v==="boolean")return '<div class="v2-property-row">'+label+'<label class="check"><input id="'+esc(id)+'" type="checkbox" data-prop="'+esc(k)+'" data-kind="boolean" '+(v?'checked':'')+'><span>'+(v?'Aktif':'Nonaktif')+'</span></label></div>';
+  if(k==="accent_color")return '<div class="v2-property-row">'+label+'<input id="'+esc(id)+'" type="color" data-prop="'+esc(k)+'" data-kind="color" value="#'+Number(v??5793266).toString(16).padStart(6,"0")+'"></div>';
+  if(complex)return '<div class="v2-property-row">'+label+'<textarea id="'+esc(id)+'" data-prop="'+esc(k)+'" data-kind="json" rows="4" spellcheck="false">'+esc(JSON.stringify(v,null,2))+'</textarea></div>';
+  if(k==="content"||k==="description")return '<div class="v2-property-row">'+label+'<textarea id="'+esc(id)+'" data-prop="'+esc(k)+'" data-kind="string" rows="'+(k==="content"?5:2)+'">'+esc(String(v??""))+'</textarea></div>';
+  const inputType=typeof v==="number"?"number":k==="url"?"url":"text";
+  return '<div class="v2-property-row">'+label+'<input id="'+esc(id)+'" type="'+inputType+'" data-prop="'+esc(k)+'" data-kind="'+typeof v+'" value="'+esc(String(v??""))+'"></div>';
+ }).join("");
+ host.innerHTML='<div class="v2-properties-heading"><div><h4>'+esc(componentName(n))+'</h4><p class="muted">Edit properti komponen yang dipilih. Perubahan langsung tersinkron ke preview dan JSON.</p></div><span class="badge info">type '+esc(n.type??"wrapper")+'</span></div>'+(controls||'<p class="muted">Wrapper ini tidak memiliki properti tambahan.</p>');
 };
-
-const addComponent=type=>{
- let node;
- if(type==="text")node={type:10,content:"Tulis isi pesan di sini."};
- else if(type==="separator")node={type:14,divider:true,spacing:1};
- else if(type==="container")node={type:17,accent_color:5793266,components:[{type:10,content:"**Judul Container**\nIsi container."}]};
- else if(type==="section")node={type:9,components:[{type:10,content:"Isi section."}],accessory:{type:11,media:{url:"https://cdn.discordapp.com/embed/avatars/0.png"},description:"Thumbnail"}};
- else if(type==="button")node={type:1,components:[{type:2,style:5,label:"Buka tautan",url:"https://example.com"}]};
- else if(type==="gallery")node={type:12,items:[{media:{url:"https://cdn.discordapp.com/embed/avatars/0.png"},description:"Contoh gambar"}]};
- else if(type==="file")node={type:13,file:{url:"https://example.com/file.png"},name:"file.png"};
- else if(type==="collapsible")node={type:24,items:[{label:"Detail",expanded:true,components:[{type:10,content:"Konten yang dapat dibuka."}]}]};
- else if(type==="overflow")node={type:1,components:[{type:25,groups:[{label:"Tindakan",components:[{type:26,style:1,label:"Contoh tindakan",custom_id:"dc_store_action"}]}]}]};
- const p=parsePayload($("v2Json").value||'{"flags":32768,"components":[]}');p.components.push(node);selectedPath=[p.components.length-1];setPayload(p);
+const renderStructure=()=>{
+ const host=$("v2Structure");if(!host)return;
+ let p;try{p=parsePayload($("v2Json").value)}catch{host.innerHTML='<p class="muted">JSON belum valid. Perbaiki atau import ulang.</p>';return}
+ const render=(nodes,path=[])=>nodes.map((n,i)=>{
+  const at=[...path,i],pathKey=at.join("."),active=JSON.stringify(at)===JSON.stringify(selectedPath),label=n.content||n.label||n.placeholder||n.name||componentName(n),types=childTypesFor(n);
+  const addControl=types.length?'<div class="v2-tree-add"><select aria-label="Jenis child untuk '+esc(componentName(n))+'" data-add-type="'+pathKey+'">'+types.map(t=>'<option value="'+t+'">'+({item:"Collapsible Item",group:"Overflow Group",text:"Text Display",section:"Section",separator:"Separator",gallery:"Media Gallery",actionRow:"Action Row",file:"File",collapsible:"Collapsible",button:"Button",overflow:"Overflow Menu",stringSelect:"String Select",userSelect:"User Select",roleSelect:"Role Select",mentionableSelect:"Mentionable Select",channelSelect:"Channel Select",menuAction:"Menu Action Item"}[t]||t)+'</option>').join("")+'</select><button type="button" data-add="'+pathKey+'" aria-label="Tambah child ke '+esc(componentName(n))+'">+ Tambah</button></div>':'';
+  return '<div class="v2-tree-node '+(active?'selected':'')+'" style="--depth:'+path.length+'"><button type="button" class="v2-tree-select" data-select="'+pathKey+'" aria-pressed="'+(active?'true':'false')+'"><span class="v2-tree-type">'+esc(componentName(n))+'</span><span class="v2-tree-label">'+esc(String(label).slice(0,90))+'</span></button><div class="v2-tree-actions"><button type="button" data-up="'+pathKey+'" aria-label="Pindahkan '+esc(componentName(n))+' ke atas" '+(i===0?'disabled':'')+'>↑</button><button type="button" data-down="'+pathKey+'" aria-label="Pindahkan '+esc(componentName(n))+' ke bawah" '+(i===nodes.length-1?'disabled':'')+'>↓</button><button type="button" data-remove="'+pathKey+'" aria-label="Hapus '+esc(componentName(n))+'">×</button></div>'+addControl+'</div>'+(childList(n)?render(childList(n),at):'');
+ }).join("");
+ host.innerHTML=render(p.components)||'<p class="muted">Belum ada komponen. Tambahkan komponen atau import JSON.</p>';
+ renderProperties();
 };
 const api=async body=>{const r=await fetch("/api/studio",body?{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}:undefined);const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request gagal ("+r.status+")");return d};
 const refresh=async()=>{
@@ -166,7 +239,7 @@ document.querySelector("#app").insertAdjacentHTML("beforeend",`
    <div id="destinationUser" class="hidden"><div id="botChatMount"></div></div>
    <div class="studio-section-heading"><div><h3>✎ Editor Components V2</h3><p class="muted">Tambahkan komponen atau edit struktur JSON secara langsung.</p></div><button class="secondary" id="toggleImport">Import JSON</button></div>
    <div id="importPanel" class="import-panel hidden"><label class="label" for="importJson">Paste JSON dari BuildCompose atau Discord</label><textarea id="importJson" rows="8" spellcheck="false" placeholder='{"flags":32768,"components":[{"type":10,"content":"Hello"}]}'></textarea><div class="row"><button id="applyImport">Terapkan JSON</button><button class="secondary" id="closeImport">Tutup</button></div></div>
-   <label class="label" for="addV2Type">Tambah komponen</label><div class="row"><select id="addV2Type"><option value="text">Text Display</option><option value="container">Container</option><option value="section">Section + Thumbnail</option><option value="separator">Separator</option><option value="button">Action Row + Link Button</option><option value="gallery">Media Gallery</option><option value="file">File</option><option value="collapsible">Collapsible</option><option value="overflow">Overflow Menu</option></select><button id="addV2">Tambah</button></div>
+   <label class="label" for="addV2Type">Tambah komponen</label><div class="row"><select id="addV2Type"><option value="text">Text Display</option><option value="container">Container</option><option value="section">Section + Thumbnail</option><option value="separator">Separator</option><option value="button">Action Row + Link Button</option><option value="gallery">Media Gallery</option><option value="file">File</option><option value="collapsible">Collapsible</option><option value="overflow">Overflow Menu</option><option value="actionRow">Action Row</option><option value="stringSelect">String Select (Action Row)</option></select><button id="addV2">Tambah</button></div>
    <h4 class="label">Message Structure · Komponen</h4><div id="v2Structure" class="v2-structure" aria-label="Struktur komponen pesan"></div><div id="v2Properties" class="v2-properties"></div><details class="v2-json-advanced"><summary>Edit JSON lanjutan</summary><label class="label" for="v2Json">Raw Components V2 JSON</label><textarea id="v2Json" rows="14" spellcheck="false" class="json-editor"></textarea></details><div id="v2Validation" class="status" aria-live="polite"></div>
    <div class="grid studio-schedule"><div><label class="label" for="sAt">Waktu kirim</label><input id="sAt" type="datetime-local"></div><div><label class="label" for="sRep">Pengulangan</label><select id="sRep"><option value="0">Tidak</option><option value="60">Setiap jam</option><option value="1440">Setiap hari</option><option value="10080">Setiap minggu</option></select></div></div>
    <div class="row studio-actions"><button id="v2Send">Kirim pesan</button><button class="secondary" id="sNewBottom">Pesan baru</button></div>
@@ -182,13 +255,14 @@ $("applyImport").onclick=()=>{const b=$("applyImport");b.disabled=true;try{const
 $("addV2").onclick=()=>{try{addComponent($("addV2Type").value)}catch(e){notice(e.message)}};
 $("v2Json").addEventListener("input",()=>{renderStructure();preview()});
 $("v2Structure").addEventListener("click",e=>{
- const pick=e.target.closest("[data-select]"),up=e.target.closest("[data-up]"),down=e.target.closest("[data-down]"),remove=e.target.closest("[data-remove]");
+ const pick=e.target.closest("[data-select]"),up=e.target.closest("[data-up]"),down=e.target.closest("[data-down]"),remove=e.target.closest("[data-remove]"),add=e.target.closest("[data-add]");
+ if(add){const key=add.dataset.add;const select=[...$("v2Structure").querySelectorAll("[data-add-type]")].find(x=>x.dataset.addType===key);try{addComponent(select?.value,key.split(".").map(Number))}catch(err){notice(err.message)}return}
  const path=(pick||up||down||remove)?.dataset; if(!path)return;
  const key=pick?"select":up?"up":down?"down":"remove";const indices=path[key].split(".").map(Number);
  if(key==="select"){selectedPath=indices;renderStructure();return}
  updateTree(p=>{const list=listAt(p.components,indices);const i=indices.at(-1);if(key==="remove"){list.splice(i,1);selectedPath=[]}else{const j=i+(key==="up"?-1:1);[list[i],list[j]]=[list[j],list[i]];selectedPath=indices.slice(0,-1).concat(j)}});
 });
-$("v2Properties").addEventListener("change",e=>{const key=e.target.dataset.prop;if(!key)return;try{updateTree(p=>{const list=listAt(p.components,selectedPath);const n=list[selectedPath.at(-1)];const kind=e.target.dataset.kind;if(kind==="json"){try{n[key]=JSON.parse(e.target.value)}catch{throw Error("Properti "+key+" harus berupa JSON valid.")}}else n[key]=kind==="number"?Number(e.target.value):kind==="boolean"?e.target.value==="true":e.target.value})}catch(err){notice(err.message);renderProperties()}});
+$("v2Properties").addEventListener("change",e=>{const key=e.target.dataset.prop;if(!key)return;try{updateTree(p=>{const list=listAt(p.components,selectedPath);const n=list[selectedPath.at(-1)];const kind=e.target.dataset.kind;if(kind==="json"){try{n[key]=JSON.parse(e.target.value)}catch{throw Error("Properti "+key+" harus berupa JSON valid.")}}else n[key]=kind==="number"?Number(e.target.value):kind==="boolean"?e.target.checked:kind==="color"?parseInt(e.target.value.slice(1),16):e.target.value})}catch(err){notice(err.message);renderProperties()}});
 
 $("v2Send").onclick=send; $("sNew").onclick=reset;$("sNewBottom").onclick=reset;
 $("sList").addEventListener("click",async e=>{
