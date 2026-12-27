@@ -102,7 +102,7 @@ const childList=n=>Number(n?.type)===24?(Array.isArray(n.items)?n.items:null):Nu
 const nodeAt=path=>{let list=parsePayload($("v2Json").value).components,node=null;for(const i of path){node=list?.[i];if(!node)return null;list=childList(node)}return node};
 const listAt=(root,path)=>{let list=root;for(const i of path.slice(0,-1)){const node=list?.[i];list=childList(node);if(!list)throw Error("Jalur komponen tidak valid.")}return list};
 const updateTree=fn=>{const p=parsePayload($("v2Json").value);fn(p);$("v2Json").value=JSON.stringify(p,null,2);renderStructure();preview()};
-const componentName=n=>n?.type==null?(n?.expanded!==undefined||n?.description!==undefined?"Collapsible Item":"Overflow Group"):({1:"Action Row",2:"Button",9:"Section",10:"Text Display",11:"Thumbnail",12:"Media Gallery",13:"File",14:"Separator",17:"Container",24:"Collapsible",25:"Overflow Menu",26:"Menu Action Item"}[n.type]||"Component "+n.type);
+const componentName=n=>n?.type==null?(n?.expanded!==undefined||n?.description!==undefined||(Array.isArray(n?.components)&&n.components.some(child=>Number(child?.type)!==26))?"Collapsible Item":"Overflow Group"):({1:"Action Row",2:"Button",9:"Section",10:"Text Display",11:"Thumbnail",12:"Media Gallery",13:"File",14:"Separator",17:"Container",24:"Collapsible",25:"Overflow Menu",26:"Menu Action Item"}[n.type]||"Component "+n.type);
 const renderStructure=()=>{
  const host=$("v2Structure");if(!host)return;
  let p;try{p=parsePayload($("v2Json").value)}catch{host.innerHTML='<p class="muted">JSON belum valid. Perbaiki atau import ulang.</p>';return}
