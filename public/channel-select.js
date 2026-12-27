@@ -61,11 +61,10 @@
     }));
   }
 
-  window.DCStoreChannelSelect = Object.freeze({ load, render, refreshAll, fetchChannels });
+  const register = select => load(select, select?.dataset.selected || "").catch(() => []);
+  window.DCStoreChannelSelect = Object.freeze({ load, register, render, refreshAll, fetchChannels });
   document.addEventListener("dcstore:guild-changed", refreshAll);
-  document.addEventListener("DOMContentLoaded", () => {
-    document.querySelectorAll("select[data-discord-channel]").forEach(select => {
-      load(select, select.dataset.selected || "").catch(() => {});
-    });
-  });
+  const initialize = () => document.querySelectorAll("select[data-discord-channel]").forEach(register);
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initialize, { once: true });
+  else initialize();
 })();
