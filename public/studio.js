@@ -124,7 +124,7 @@ const defaultNode=type=>{
  if(type==="container")return {type:17,accent_color:5793266,components:[{type:10,content:"**Judul Container**\nIsi container."}]};
  if(type==="section")return {type:9,components:[{type:10,content:"Isi section."}],accessory:{type:11,media:{url:"https://cdn.discordapp.com/embed/avatars/0.png"},description:"Thumbnail",size:0}};
  if(type==="actionRow")return {type:1,components:[{type:2,style:1,label:"Tombol",custom_id:id}]};
- if(type==="button")return {type:2,style:1,label:"Tombol",custom_id:id};
+ if(type==="button")return {type:2,style:5,label:"Buka tautan",url:"https://example.com"};
  if(type==="gallery")return {type:12,items:[{media:{url:"https://cdn.discordapp.com/embed/avatars/0.png"},description:"Contoh gambar"}]};
  if(type==="file")return {type:13,file:{url:"https://example.com/file.png"},name:"file.png"};
  if(type==="collapsible")return {type:24,items:[{label:"Detail",expanded:true,components:[{type:10,content:"Konten yang dapat dibuka."}]}]};
