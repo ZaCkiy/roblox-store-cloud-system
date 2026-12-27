@@ -270,7 +270,7 @@ export async function syncRolimonsInventory(env,{force=false}={}) {
 
 export async function listLimitedInventory(env) {
   const [items,last,status,userId,logs,retryAt,lastRequest,provider,pageCount,copyCount]=await Promise.all([
-    env.DB.prepare("SELECT item_id,name,acronym,rap,value,stock,price_idr,thumbnail_url,collection_name,last_seen_at,updated_at FROM limited_inventory_items ORDER BY name COLLATE NOCASE").all(),
+    env.DB.prepare("SELECT item_id,name,acronym,rap,value,stock,price_idr,thumbnail_url,collection_name,last_seen_at,updated_at FROM limited_inventory_items WHERE COALESCE(collection_name,'LIVE')<>'HIDDEN' ORDER BY name COLLATE NOCASE").all(),
     setting(env,"limited_inventory_last_updated_at",await setting(env,"rolimons_inventory_last_updated_at","")),
     setting(env,"limited_inventory_sync_status",await setting(env,"rolimons_inventory_sync_status","not_synced")),
     setting(env,"roblox_inventory_user_id",await setting(env,"rolimons_user_id","3181935827")),
@@ -311,6 +311,32 @@ export async function saveLimitedItem(env,body) {
     throw new Error("Verifikasi penyimpanan harga gagal. Data belum boleh dipublikasikan.");
   }
   return {ok:true,item_id:itemId,price_idr:price,collection_name:"LIVE"};
+}
+
+export async function hideLimitedItem(env,body) {
+  const itemId=String(body.item_id||"").trim();
+  if(!/^\d+$/.test(itemId)) throw new Error("Item ID tidak valid.");
+  const existing=await env.DB.prepare(
+    "SELECT item_id,name,collection_name FROM limited_inventory_items WHERE item_id=?"
+  ).bind(itemId).first();
+  if(!existing) throw new Error("Item LIVE tidak ditemukan.");
+  if(String(existing.collection_name||"LIVE").toUpperCase()==="HIDDEN") {
+    throw new Error("Item ini sudah dihapus dari LIVE COLLECTION.");
+  }
+  if(String(existing.collection_name||"LIVE").toUpperCase()!=="LIVE") {
+    throw new Error("Hanya item LIVE COLLECTION yang dapat dihapus melalui tindakan ini.");
+  }
+  const result=await env.DB.prepare(
+    "UPDATE limited_inventory_items SET collection_name='HIDDEN',updated_at=CURRENT_TIMESTAMP WHERE item_id=? AND COALESCE(collection_name,'LIVE')='LIVE'"
+  ).bind(itemId).run();
+  if(!Number(result.meta?.changes||0)) throw new Error("Item gagal dihapus. Muat ulang inventory lalu coba lagi.");
+  const hidden=await env.DB.prepare(
+    "SELECT item_id,name,collection_name FROM limited_inventory_items WHERE item_id=?"
+  ).bind(itemId).first();
+  if(!hidden||String(hidden.collection_name).toUpperCase()!=="HIDDEN") {
+    throw new Error("Verifikasi penghapusan item LIVE gagal.");
+  }
+  return {ok:true,item_id:itemId,name:hidden.name,collection_name:"HIDDEN"};
 }
 
 export function extractDiscordComponentText(components) {
@@ -435,7 +461,7 @@ export async function publishLimitedListing(env) {
   if (!/^\d{15,22}$/.test(channel)) throw new Error("Limited Listing Channel ID belum dikonfigurasi di Beranda.");
   if (!env.DISCORD_BOT_TOKEN) throw new Error("DISCORD_BOT_TOKEN belum dikonfigurasi.");
   const [rows, manualRows, timestamp] = await Promise.all([
-    env.DB.prepare("SELECT item_id,name,stock,price_idr,collection_name FROM limited_inventory_items WHERE stock>0 ORDER BY name COLLATE NOCASE").all(),
+    env.DB.prepare("SELECT item_id,name,stock,price_idr,collection_name FROM limited_inventory_items WHERE stock>0 AND COALESCE(collection_name,'LIVE')='LIVE' ORDER BY name COLLATE NOCASE").all(),
     env.DB.prepare("SELECT id,name,stock,price_idr,active FROM products WHERE active=1 AND stock>0 ORDER BY name COLLATE NOCASE").all(),
     setting(env, "limited_inventory_last_updated_at", await setting(env, "rolimons_inventory_last_updated_at", ""))
   ]);
