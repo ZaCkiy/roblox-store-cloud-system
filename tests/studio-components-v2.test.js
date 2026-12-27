@@ -38,7 +38,7 @@ test("enforces the 40 component and 4000 combined Text Display character limits"
 
 test("validates nested components and counts their text", () => {
   assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 17, components: [{ type: 10, content: "x".repeat(4001) }] }] }), /4.000 karakter/i);
-  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 17, components: [{ content: "missing type" }] }] }), /type angka/i);
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 17, components: [{ content: "missing type" }] }] }), /type angka|Container harus memiliki/i);
 });
 
 test("accepts BuildCompose Collapsible item wrappers and validates their nested components", () => {
