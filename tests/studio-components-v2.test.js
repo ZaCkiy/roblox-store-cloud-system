@@ -169,6 +169,7 @@ test("rejects link buttons with plain text or non-HTTP URL schemes before Discor
   assert.throws(() => normalizeComponentsV2(make("mobile legends, mobile legends bang bang, dyrroth gameplay")), /URL lengkap|http:\/\/ atau https:\/\//i);
   assert.throws(() => normalizeComponentsV2(make("javascript:alert(1)")), /http:\/\/ atau https:\/\//i);
   assert.throws(() => normalizeComponentsV2(make("discord://channels/123")), /http:\/\/ atau https:\/\//i);
+  assert.throws(() => normalizeComponentsV2(make("https://user:pass@example.com")), /kredensial/i);
 });
 
 test("accepts HTTP and HTTPS links and preserves URL query strings", () => {
@@ -200,7 +201,7 @@ test("Message Studio preview blocks unsafe and credential-bearing link URLs", as
   const start = source.indexOf("const safePreviewHttpUrl=");
   const end = source.indexOf("const renderButton=", start);
   assert.ok(start >= 0 && end > start, "preview URL guard must exist before renderButton");
-  const safePreviewHttpUrl = runInNewContext(source.slice(start, end) + " safePreviewHttpUrl");
+  const safePreviewHttpUrl = runInNewContext(source.slice(start, end) + " safePreviewHttpUrl", { URL });
   assert.equal(safePreviewHttpUrl("javascript:alert(1)"), null);
   assert.equal(safePreviewHttpUrl("data:text/html,<script>alert(1)</script>"), null);
   assert.equal(safePreviewHttpUrl("https://user:pass@example.com"), null);
