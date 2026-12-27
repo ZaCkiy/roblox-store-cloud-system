@@ -1,6 +1,7 @@
 // Unified Discord message studio with native Components V2 payload support.
 import app from "./index.js";
-import { discordApi } from "./discord.js";
+import { discordApi, listGuildTextChannels } from "./discord.js";
+import { applyAccountRuntimeConfig } from "./account-v2.js";
 
 const json = (data, status = 200) => Response.json(data, { status });
 const COMPONENTS_V2 = 32768;
@@ -137,11 +138,7 @@ async function ensureSchema(env) {
 }
 
 async function channels(env) {
-  const guildId = resolveDiscordGuildId(env);
-  const guild = await call(env, `/guilds/${guildId}`, "GET");
-  const list = await call(env, `/guilds/${guildId}/channels`, "GET");
-  return (list || []).filter(channel => channel.type === 0 || channel.type === 5)
-    .map(channel => ({ id: channel.id, name: `${guild.name} · #${channel.name}` }));
+  return listGuildTextChannels(env);
 }
 
 async function sendDiscordMessage(env, m, body) {
@@ -225,7 +222,7 @@ export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
     if (url.pathname !== "/api/studio") return app.fetch(request, env, ctx);
-    try { return await api(request, env, ctx, url); }
+    try { env = await applyAccountRuntimeConfig(env); return await api(request, env, ctx, url); }
     catch (e) { console.error(e); return json({ error: e.message }, 502); }
   },
   async scheduled(event, env, ctx) {
