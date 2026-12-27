@@ -31,7 +31,21 @@ function cookieValue(request, name) {
 }
 async function adminAuth(request, env) {
   const session = await verifySessionCookie(cookieValue(request, "rscs_session"), env.ADMIN_SESSION_SECRET);
-  return session && ["owner", "admin", "staff"].includes(session.role) ? session : null;
+  if (!session || !["owner", "admin", "staff"].includes(session.role)) return null;
+  if (session.auth_method !== "discord" || !/^\\d{15,22}$/.test(String(session.discord_id || ""))) return session;
+
+  const discordId = String(session.discord_id);
+  const owner = await env.DB.prepare("SELECT value FROM settings WHERE key='owner_discord_id'").first();
+  if (String(owner?.value || "") === discordId) return { ...session, role: "owner" };
+
+  const assigned = await env.DB.prepare("SELECT role,active FROM account_users WHERE discord_id=?").bind(discordId).first();
+  if (assigned) {
+    if (!assigned.active || !["admin", "staff"].includes(assigned.role)) return null;
+    return { ...session, role: assigned.role };
+  }
+
+  const legacyAdmin = await env.DB.prepare("SELECT discord_id FROM store_admins WHERE discord_id=?").bind(discordId).first();
+  return legacyAdmin ? { ...session, role: "admin" } : null;
 }
 function cookieHeader(value, maxAge=43200) {
   return `rscs_session=${encodeURIComponent(value)}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${maxAge}`;
