@@ -182,3 +182,9 @@ test("validates link-style Menu Action Item URLs and action custom IDs", () => {
   assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 1, components: [{ type: 25, groups: [{ components: [{ type: 26, style: 3, label: "Open", url: "search keywords only" }] }] }] }] }), /URL lengkap|http:\/\/ atau https:\/\//i);
   assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 1, components: [{ type: 2, style: 1, label: "Action", custom_id: "x".repeat(101) }] }] }), /custom_id 1-100/i);
 });
+
+test("rejects invalid media URLs before Discord API", () => {
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 11, media: { url: "upload image keyword" } }] }), /Thumbnail URL.*URL lengkap|Thumbnail URL.*http/i);
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 12, items: [{ media: { url: "file:///tmp/image.png" } }] }] }), /Media Gallery URL.*http/i);
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 13, file: { url: "not a URL" } }] }), /File URL.*URL lengkap|File URL.*http/i);
+});
