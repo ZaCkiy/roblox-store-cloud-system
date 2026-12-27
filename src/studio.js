@@ -166,6 +166,16 @@ async function api(request, env, ctx, url) {
   }
   if (request.method !== "POST" || request.headers.get("origin") !== url.origin) return json({ error: "Permintaan tidak valid." }, 403);
   const b = await request.json();
+  if (b.action === "upload") {
+    const mime = String(b.mime || "");
+    const data = String(b.data_base64 || "");
+    if (!["image/png","image/jpeg","image/webp","image/gif"].includes(mime)) return json({ error: "Format gambar harus PNG, JPG, WEBP, atau GIF." }, 400);
+    if (!data || !/^[A-Za-z0-9+/]+={0,2}$/.test(data) || data.length > 5600000) return json({ error: "Gambar wajib diisi dan maksimal 4 MB." }, 400);
+    const id = crypto.randomUUID();
+    await env.DB.prepare("CREATE TABLE IF NOT EXISTS studio_media(id TEXT PRIMARY KEY,mime TEXT NOT NULL,data_base64 TEXT NOT NULL,file_name TEXT NOT NULL DEFAULT '',created_at INTEGER NOT NULL)").run();
+    await env.DB.prepare("INSERT INTO studio_media(id,mime,data_base64,file_name,created_at) VALUES(?,?,?,?,?)").bind(id,mime,data,String(b.file_name || "image").slice(0,100),Date.now()).run();
+    return json({ ok: true, id, url: url.origin + "/media/studio/" + id });
+  }
   if (b.action === "delete") {
     await env.DB.prepare("DELETE FROM studio_messages WHERE id=?").bind(String(b.id)).run();
     return json({ ok: true });
@@ -222,6 +232,15 @@ export async function runDue(env, now = Date.now()) {
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
+    const mediaMatch = url.pathname.match(/^\/media\/studio\/([a-f0-9-]{36})$/i);
+    if (mediaMatch && request.method === "GET") {
+      try {
+        const row = await env.DB.prepare("SELECT mime,data_base64 FROM studio_media WHERE id=?").bind(mediaMatch[1]).first();
+        if (!row) return new Response("Not found", { status: 404 });
+        const bytes = Uint8Array.from(atob(row.data_base64), c => c.charCodeAt(0));
+        return new Response(bytes, { headers: { "content-type": row.mime, "cache-control": "public, max-age=31536000, immutable", "x-content-type-options": "nosniff" } });
+      } catch (error) { return new Response("Not found", { status: 404 }); }
+    }
     if (url.pathname !== "/api/studio") return app.fetch(request, env, ctx);
     try { env = await applyAccountRuntimeConfig(env); return await api(request, env, ctx, url); }
     catch (e) { console.error(e); return json({ error: e.message }, 502); }
