@@ -66,7 +66,7 @@ const refresh=async()=>{
 const reset=()=>{editing=null;components=[];$("v2Json").value=JSON.stringify({flags:V2,components:[{type:10,content:"**Pesan baru DC STORE**"}]},null,2);$("sDest").value="channel";$("destinationChannel").classList.remove("hidden");$("destinationUser").classList.add("hidden");$("sCh").disabled=false;$("sAt").value="";$("sRep").value="0";preview()};
 const send=async()=>{
  let payload;try{payload=parsePayload($("v2Json").value)}catch(e){notice(e.message);return}
- const dest=$("sDest").value,recipient=window.botChatRecipient;
+ const dest=$("sDest").value,recipient=botChatRecipient;
  if(dest==="user"&&!recipient){notice("Cari dan pilih penerima Discord terlebih dahulu.");return}
  const channel=$("sCh").value;if(dest==="channel"&&!channel){notice("Pilih channel tujuan.");return}
  if(dest==="user"&&$("sAt").value){notice("Penjadwalan DM belum didukung. Kosongkan waktu kirim.");return}
