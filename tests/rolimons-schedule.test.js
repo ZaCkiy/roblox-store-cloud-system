@@ -32,3 +32,10 @@ test("manual inventory sync and manual listing endpoints remain available", asyn
   assert.match(worker, /url\.pathname === "\/api\/limited-inventory\/sync"/);
   assert.match(worker, /syncRobloxInventory\(env,\{force:true\}\)/);
 });
+
+
+test("Discord listing identifies inventory data as a snapshot", async () => {
+  const listing = await readFile(new URL("../src/rolimons.js", import.meta.url), "utf8");
+  assert.match(listing, /\*\*Last Updated: " \+ formatted \+ " \(Snapshot\)\*\*/);
+  assert.doesNotMatch(listing, /\(Realtime\)/);
+});
