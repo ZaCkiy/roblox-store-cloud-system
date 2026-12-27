@@ -1,92 +1,128 @@
-(()=>{
-const h=s=>String(s??"").replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
-document.head.insertAdjacentHTML("beforeend",`<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Montserrat:wght@500;700;900&display=swap"><style>
-body,button,input,select,textarea{font-family:Montserrat,system-ui,sans-serif}h1,h2,h3,.tab,button{font-weight:900}
-.logo{width:44px;height:44px;cursor:pointer;margin-right:10px;vertical-align:middle}
-#panel-studio .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px}
-.dc{background:#313338;color:#dbdee1;border-radius:16px;padding:16px;font:500 15px/1.4 "gg sans","Noto Sans",sans-serif;white-space:pre-wrap;overflow-wrap:anywhere}
-.dc b.who{color:#fff}.dc h3{font:700 17px "gg sans","Noto Sans",sans-serif;margin:4px 0;color:#fff}
-.dc .btn{display:inline-block;margin-top:8px;background:#4e5058;color:#fff;border-radius:8px;padding:7px 16px}
-.item{display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap;background:var(--high);border-radius:16px;padding:12px;margin-top:8px}
-.tabs{flex-wrap:wrap}
-footer{margin-top:24px;color:var(--muted);text-align:center;font-size:13px}
-</style>`);
-document.querySelector(".tabs").insertAdjacentHTML("beforeend",'<button class="tab" data-tab="studio" onclick="tab(\'studio\')">✎ Pesan</button>');
-$("app").insertAdjacentHTML("beforeend",`<section id="panel-studio" class="hidden"><div class="cols">
-<div class="card"><h2>Pembuat Pesan</h2><label class="label">Saluran</label><select id="sCh"></select>
-<label class="label">Isi pesan</label><textarea id="sText" rows="7" maxlength="2000" placeholder="### Judul&#10;* Item - 1 - Rp.1000"></textarea>
-<button type="button" class="secondary" id="sStock">Isi dari stok produk</button>
-<label class="label">Teks tombol (opsional)</label><input id="sLabel" maxlength="80"><label class="label">Link tombol</label><input id="sUrl" type="url" placeholder="https://">
-<label class="label">Waktu kirim (kosong = sekarang)</label><input id="sAt" type="datetime-local">
-<label class="label">Berulang</label><select id="sRep"><option value="0">Tidak</option><option value="60">Setiap jam</option><option value="1440">Setiap hari</option><option value="10080">Setiap minggu</option></select>
-<div class="row" style="margin-top:14px"><button type="button" id="sGo">Kirim sekarang</button><button type="button" class="secondary" id="sNew">Pesan baru</button></div></div>
-<div class="card"><h2>Pratinjau Discord</h2><div class="dc" id="sView"></div><h2>Riwayat &amp; Jadwal</h2><div id="sList"></div></div></div></section>`);
-const logo='<img class="logo" src="/icon-image/home.png" alt="Beranda" width="44" height="44">';
-document.querySelector("#app header h1").insertAdjacentHTML("afterbegin",logo);
-document.querySelector("#app header .logo").onclick=()=>tab("home");
-document.querySelector("main").insertAdjacentHTML("beforeend",'<footer>Roblox Store Control Panel · <a style="color:inherit" href="https://github.com/ZaCkiy/roblox-store-cloud-system">GitHub</a></footer>');
-
-let messages=[],editing=null;
-const call=async body=>{const r=await fetch("/api/studio",body&&{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)});const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Gagal ("+r.status+")");return d};
-const say=t=>$("notice").textContent=t;
-const sent=()=>messages.find(m=>m.id===editing)?.message_id;
+(()=> {
+"use strict";
+const $=id=>document.getElementById(id);
+const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const V2=32768;
+let messages=[],editing=null,channels=[],components=[];
+const notice=t=>{const n=$("notice");if(n)n.textContent=t};
+const parsePayload=raw=>{
+ let p=JSON.parse(raw);
+ if(Array.isArray(p))p={flags:V2,components:p};
+ if(!p||typeof p!=="object"||!Array.isArray(p.components)||!p.components.length)throw Error("JSON harus berisi array components.");
+ if(p.content!=null||p.embeds!=null)throw Error("Components V2 tidak dapat dicampur dengan content atau embeds legacy.");
+ p.flags=Number(p.flags??V2);
+ if((p.flags&V2)!==V2)throw Error("Message flag 32768 wajib aktif.");
+ let count=0,chars=0;
+ const walk=a=>a.forEach(x=>{if(!x||typeof x!=="object"||!Number.isInteger(Number(x.type)))throw Error("Component harus memiliki type angka.");count++;if(x.type===10)chars+=String(x.content||"").length;for(const k of ["components","items"])if(Array.isArray(x[k]))walk(x[k]);if(x.accessory)walk([x.accessory])});
+ walk(p.components);
+ if(count>40)throw Error("Maksimal 40 components.");if(chars>4000)throw Error("Total Text Display maksimal 4.000 karakter.");
+ return {flags:p.flags,components:p.components,allowed_mentions:p.allowed_mentions||{parse:[]}};
+};
+const renderNode=n=>{
+ if(!n||typeof n!=="object")return "";
+ const children=Array.isArray(n.components)?n.components.map(renderNode).join(""):"";
+ switch(Number(n.type)){
+  case 17:return '<div class="v2-container" style="'+(n.accent_color?'border-left:4px solid #'+Number(n.accent_color).toString(16):'')+'">'+children+'</div>';
+  case 10:return '<div class="v2-text">'+esc(n.content||"").replace(/\n/g,"<br>").replace(/\*\*(.+?)\*\*/g,"<b>$1</b>").replace(/\*(.+?)\*/g,"<i>$1</i>").replace(/__(.+?)__/g,"<u>$1</u>")+'</div>';
+  case 14:return '<hr class="v2-separator">';
+  case 9:return '<div class="v2-section">'+children+(n.accessory?renderNode(n.accessory):"")+'</div>';
+  case 1:return '<div class="v2-actions">'+children+'</div>';
+  case 2:return '<button class="v2-button" disabled>'+esc(n.label||"Button")+'</button>';
+  case 11:return '<div class="v2-thumbnail">'+(n.media?.url?'<img src="'+esc(n.media.url)+'" alt="'+esc(n.description||"")+'">':'Thumbnail')+'</div>';
+  case 12:return '<div class="v2-gallery">'+(n.items||[]).map(i=>'<img src="'+esc(i.media?.url||"")+'" alt="'+esc(i.description||"")+'">').join("")+'</div>';
+  case 13:return '<div class="v2-file">▧ '+esc(n.file?.url||"Attachment")+'</div>';
+  case 24:return '<details class="v2-collapse"><summary>'+esc(n.label||"Details")+'</summary>'+children+'</details>';
+  case 25:return '<div class="v2-actions">⋯ '+esc(n.placeholder||"More options")+'</div>';
+  default:return '<div class="v2-unknown">Component type '+esc(n.type)+'</div>';
+ }
+};
 const preview=()=>{
- const body=h($("sText").value||"Pratinjau pesan akan tampil di sini.").replace(/^#{1,3} (.*)$/gm,"<h3>$1</h3>").replace(/^[*-] /gm,"• ").replace(/\*\*(.+?)\*\*/g,"<b>$1</b>");
- $("sView").innerHTML='<b class="who">Bot Toko</b> <small>APP</small><div>'+body+'</div>'+($("sLabel").value&&$("sUrl").value?'<span class="btn">'+h($("sLabel").value)+' ↗</span>':'');
- $("sGo").textContent=sent()?"Perbarui pesan Discord":$("sAt").value?"Jadwalkan":"Kirim sekarang";
+ let payload;try{payload=parsePayload($("v2Json").value);$("v2Validation").textContent="JSON valid · Flag 32768 · "+payload.components.length+" komponen tingkat atas";$("v2Validation").className="status good"}
+ catch(e){$("v2Validation").textContent=e.message;$("v2Validation").className="status error";$("v2Preview").innerHTML='<div class="muted">Perbaiki JSON untuk melihat preview.</div>';return}
+ $("v2Preview").innerHTML=payload.components.map(renderNode).join("");
+ $("v2Send").textContent=editing?"Perbarui pesan Discord":"Kirim pesan";
 };
-const reset=()=>{editing=null;["sText","sLabel","sUrl","sAt"].forEach(i=>$(i).value="");$("sRep").value="0";$("sCh").disabled=false;preview()};
+const setPayload=p=>{$("v2Json").value=JSON.stringify(parsePayload(p),null,2);preview()};
+const addComponent=type=>{
+ let node;
+ if(type==="text")node={type:10,content:"Tulis isi pesan di sini."};
+ else if(type==="separator")node={type:14,divider:true,spacing:1};
+ else if(type==="container")node={type:17,accent_color:5793266,components:[{type:10,content:"**Judul Container**\nIsi container."}]};
+ else if(type==="section")node={type:9,components:[{type:10,content:"Isi section."}],accessory:{type:11,media:{url:"https://cdn.discordapp.com/embed/avatars/0.png"},description:"Thumbnail"}};
+ else if(type==="button")node={type:1,components:[{type:2,style:5,label:"Buka tautan",url:"https://example.com"}]};
+ else if(type==="gallery")node={type:12,items:[{media:{url:"https://cdn.discordapp.com/embed/avatars/0.png"},description:"Contoh gambar"}]};
+ else if(type==="file")node={type:13,file:{url:"https://example.com/file.png"},name:"file.png"};
+ else if(type==="collapsible")node={type:24,items:[{type:10,content:"Konten yang dapat dibuka."}]};
+ const p=parsePayload($("v2Json").value||'{"flags":32768,"components":[]}');p.components.push(node);setPayload(p);
+};
+const api=async body=>{const r=await fetch("/api/studio",body?{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}:undefined);const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request gagal ("+r.status+")");return d};
 const refresh=async()=>{
- const d=await call(),ch=$("sCh").value;messages=d.messages;
- $("sCh").innerHTML=d.channels.map(c=>'<option value="'+c.id+'">'+h(c.name)+'</option>').join("");if(ch)$("sCh").value=ch;
- $("sList").innerHTML=messages.map(m=>'<div class="item"><span>'+h(m.content.slice(0,40))+'<br><small class="muted">'+(m.error?"Gagal: "+h(m.error):m.next_at?"Terjadwal "+new Date(m.next_at).toLocaleString("id-ID"):"Terkirim")+'</small></span><span><button type="button" class="secondary" data-edit="'+m.id+'">Edit</button> <button type="button" class="danger" data-del="'+m.id+'">Hapus</button></span></div>').join("")||'<p class="muted">Belum ada pesan.</p>';
+ const d=await api();messages=d.messages||[];channels=d.channels||[];
+ const keep=$("sCh").value;
+ $("sCh").innerHTML=channels.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+'</option>').join("");
+ if(keep)$("sCh").value=keep;
+ $("sList").innerHTML=messages.map(m=>'<article class="studio-history-item"><div><b>'+esc(m.destination_type==="user"?"DM User":"# Channel")+'</b><div class="muted">'+esc(m.content||"Components V2 message")+'</div><small class="muted">'+(m.error?"Gagal: "+esc(m.error):m.next_at?"Terjadwal "+new Date(m.next_at).toLocaleString("id-ID"):m.message_id?"Terkirim":"Draft")+'</small></div><div class="row"><button class="secondary" data-edit="'+esc(m.id)+'">Edit</button><button class="danger" data-del="'+esc(m.id)+'">Hapus</button></div></article>').join("")||'<p class="muted">Belum ada pesan.</p>';
 };
-$("panel-studio").addEventListener("input",preview);
-$("sNew").onclick=reset;
-$("sStock").onclick=async()=>{try{const d=await(await fetch("/api/overview")).json();$("sText").value="### Stok Monitoring\n"+d.products.filter(p=>p.active).map(p=>"* "+p.name+" - "+p.stock+" - Rp."+Number(p.price_idr).toLocaleString("id-ID")).join("\n");preview()}catch{say("Stok produk gagal dimuat.")}};
-$("sGo").onclick=async()=>{
- if(!confirm(sent()?"Perbarui pesan di Discord?":"Lanjutkan kirim/jadwalkan pesan ini?"))return;
- $("sGo").disabled=true;
- try{const at=$("sAt").value;await call({id:editing,channel_id:$("sCh").value,content:$("sText").value,label:$("sLabel").value,url:$("sUrl").value,next_at:at?new Date(at).getTime():null,repeat_min:$("sRep").value});reset();await refresh();say("Pesan tersimpan.")}
- catch(e){say(e.message)}finally{$("sGo").disabled=false}
+const reset=()=>{editing=null;components=[];$("v2Json").value=JSON.stringify({flags:V2,components:[{type:10,content:"**Pesan baru DC STORE**"}]},null,2);$("sDest").value="channel";$("destinationChannel").classList.remove("hidden");$("destinationUser").classList.add("hidden");$("sCh").disabled=false;$("sAt").value="";$("sRep").value="0";preview()};
+const send=async()=>{
+ let payload;try{payload=parsePayload($("v2Json").value)}catch(e){notice(e.message);return}
+ const dest=$("sDest").value,recipient=botChatRecipient;
+ if(dest==="user"&&!recipient){notice("Cari dan pilih penerima Discord terlebih dahulu.");return}
+ const channel=$("sCh").value;if(dest==="channel"&&!channel){notice("Pilih channel tujuan.");return}
+ if(dest==="user"&&$("sAt").value){notice("Penjadwalan DM belum didukung. Kosongkan waktu kirim.");return}
+ const at=$("sAt").value?new Date($("sAt").value).getTime():null;
+ const target=dest==="user"?(recipient.display_name+" (@"+recipient.username+")"):$("sCh").selectedOptions[0]?.textContent;
+ if(!confirm((editing?"Perbarui":"Kirim")+(dest==="user"?" DM ke ":" pesan ke ")+target+"?"))return;
+ const b=$("v2Send");b.disabled=true;b.textContent="Mengirim...";
+ try{await api({id:editing,destination_type:dest,channel_id:channel,recipient_id:dest==="user"?recipient.id:"",payload,next_at:at,repeat_min:Number($("sRep").value)});notice("Pesan Components V2 berhasil dikirim/disimpan.");reset();await refresh()}
+ catch(e){notice(e.message)}
+ finally{b.disabled=false;preview()}
 };
-$("sList").onclick=async e=>{
- const {edit,del}=e.target.dataset;
+const botPanel=$("panel-botChat"),botCard=botPanel?.querySelector(".card");
+const nav=document.querySelector('[data-tab="botChat"]');if(nav){nav.dataset.tab="studio";nav.textContent="✎ Pesan";nav.setAttribute("onclick","tab('studio')")}
+document.querySelector("#app").insertAdjacentHTML("beforeend",`
+<section id="panel-studio" class="hidden">
+ <div class="studio-toolbar card"><div><h2>Message Studio</h2><p class="muted">Buat, import, edit, dan kirim pesan Discord Components V2.</p></div><button class="secondary" id="sNew">Pesan Baru</button></div>
+ <div class="studio-layout">
+  <div class="card studio-editor">
+   <label class="label" for="sDest">Kirim ke</label><select id="sDest"><option value="channel">Saluran Discord</option><option value="user">User / Direct Message</option></select>
+   <div id="destinationChannel"><label class="label" for="sCh">Saluran tujuan</label><select id="sCh"></select></div>
+   <div id="destinationUser" class="hidden"><div id="botChatMount"></div></div>
+   <div class="studio-section-heading"><div><h3>✎ Editor Components V2</h3><p class="muted">Tambahkan komponen atau edit struktur JSON secara langsung.</p></div><button class="secondary" id="toggleImport">Import JSON</button></div>
+   <div id="importPanel" class="import-panel hidden"><label class="label" for="importJson">Paste JSON dari BuildCompose atau Discord</label><textarea id="importJson" rows="8" spellcheck="false" placeholder='{"flags":32768,"components":[{"type":10,"content":"Hello"}]}'></textarea><div class="row"><button id="applyImport">Terapkan JSON</button><button class="secondary" id="closeImport">Tutup</button></div></div>
+   <label class="label" for="addV2Type">Tambah komponen</label><div class="row"><select id="addV2Type"><option value="text">Text Display</option><option value="container">Container</option><option value="section">Section + Thumbnail</option><option value="separator">Separator</option><option value="button">Action Row + Link Button</option><option value="gallery">Media Gallery</option><option value="file">File</option><option value="collapsible">Collapsible</option></select><button id="addV2">Tambah</button></div>
+   <label class="label" for="v2Json">Struktur JSON, editable</label><textarea id="v2Json" rows="18" spellcheck="false" class="json-editor"></textarea><div id="v2Validation" class="status" aria-live="polite"></div>
+   <div class="grid studio-schedule"><div><label class="label" for="sAt">Waktu kirim</label><input id="sAt" type="datetime-local"></div><div><label class="label" for="sRep">Pengulangan</label><select id="sRep"><option value="0">Tidak</option><option value="60">Setiap jam</option><option value="1440">Setiap hari</option><option value="10080">Setiap minggu</option></select></div></div>
+   <div class="row studio-actions"><button id="v2Send">Kirim pesan</button><button class="secondary" id="sNewBottom">Pesan baru</button></div>
+  </div>
+  <div class="card studio-preview-column"><h2>Pratinjau Discord</h2><div class="muted">Preview mengikuti struktur Components V2. Tampilan akhir dapat sedikit berbeda di Discord.</div><div class="discord-preview-shell"><div class="discord-preview-user"><span class="discord-bot-avatar">DC</span><div><b>DC STORE</b> <small>APP</small><div class="muted">Today at 12:00 PM</div></div></div><div id="v2Preview" class="v2-preview"></div></div><h3>Riwayat &amp; Jadwal</h3><div id="sList"></div></div>
+ </div>
+</section>`);
+if(botCard){$("botChatMount").appendChild(botCard);botCard.classList.add("studio-user-card");const botTitle=botCard.querySelector("h2");if(botTitle)botTitle.textContent="Pilih penerima Discord";const botDescription=botCard.querySelector("p");if(botDescription)botDescription.textContent="Cari anggota server menggunakan username atau Discord User ID.";const msgLabel=botCard.querySelector('label[for="botChatMessage"]');if(msgLabel)msgLabel.classList.add("hidden");$("botChatMessage").classList.add("hidden");$("botChatSend").classList.add("hidden");$("botChatCount").classList.add("hidden");}
+$("sDest").addEventListener("change",()=>{const user=$("sDest").value==="user";$("destinationChannel").classList.toggle("hidden",user);$("destinationUser").classList.toggle("hidden",!user)});
+$("toggleImport").onclick=()=>{$("importPanel").classList.toggle("hidden")};
+$("closeImport").onclick=()=>$("importPanel").classList.add("hidden");
+$("applyImport").onclick=()=>{try{setPayload(parsePayload($("importJson").value));$("importPanel").classList.add("hidden");notice("JSON berhasil diimpor ke editor Components V2.")}catch(e){$("v2Validation").textContent=e.message;$("v2Validation").className="status error"}};
+$("addV2").onclick=()=>{try{addComponent($("addV2Type").value)}catch(e){notice(e.message)}};
+$("v2Json").addEventListener("input",preview);
+$("v2Send").onclick=send; $("sNew").onclick=reset;$("sNewBottom").onclick=reset;
+$("sList").addEventListener("click",async e=>{
+ const id=e.target.dataset.edit,del=e.target.dataset.del;
  try{
-  if(del&&confirm("Hapus dari daftar? Pesan di Discord tidak ikut terhapus.")){await call({action:"delete",id:del});reset();await refresh()}
-  const m=messages.find(x=>x.id===edit);if(!m)return;
-  editing=m.id;$("sCh").value=m.channel_id;$("sCh").disabled=!!m.message_id;$("sText").value=m.content;$("sLabel").value=m.label;$("sUrl").value=m.url;$("sRep").value=m.repeat_min;
-  $("sAt").value=m.next_at&&!m.message_id?new Date(m.next_at-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16):"";preview();$("sText").focus();
- }catch(err){say(err.message)}
-};
+  if(del&&confirm("Hapus pesan dari riwayat? Pesan Discord yang sudah terkirim tidak ikut dihapus.")){await api({action:"delete",id:del});await refresh();return}
+  if(!id)return;const m=messages.find(x=>x.id===id);if(!m)return;
+  editing=m.id;$("sDest").value=m.destination_type||"channel";$("sDest").dispatchEvent(new Event("change"));
+  if(m.destination_type==="user"){notice("Riwayat DM hanya dapat diperbarui bila penerima dipilih kembali.");window.botChatRecipient=null}
+  else $("sCh").value=m.channel_id;
+  $("sAt").value=m.next_at&&!m.message_id?new Date(m.next_at-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16):"";
+  $("sRep").value=String(m.repeat_min||0);
+  if(m.payload_json){$("v2Json").value=JSON.stringify(JSON.parse(m.payload_json),null,2)}
+  else $("v2Json").value=JSON.stringify({flags:V2,components:[{type:10,content:m.content||""}]},null,2);
+  preview();$("v2Json").focus();
+ }catch(err){notice(err.message)}
+});
 const base=window.tab;
-window.tab=n=>{const on=n==="studio";base(n);$("panel-studio").classList.toggle("hidden",!on);
- if(on){$("panel-home").classList.add("hidden");document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x.dataset.tab===n));refresh().catch(e=>say(e.message))}};
-preview();if(location.hash==="#studio"&&!$("app").classList.contains("hidden"))tab("studio");
-new MutationObserver(()=>{if(location.hash==="#studio"&&!$("app").classList.contains("hidden"))tab("studio")}).observe($("app"),{attributeFilter:["class"]});
-})();
-// Pratinjau Discord untuk aksi yang sudah ada + identitas visual.
-(()=>{
-const h=s=>String(s??"").replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
-const md=s=>h(s).replace(/^#{1,3} (.*)$/gm,"<h3>$1</h3>").replace(/^[*-] /gm,"• ").replace(/\*\*(.+?)\*\*/g,"<b>$1</b>");
-const box=(card,title)=>{card.insertAdjacentHTML("beforeend",'<h3 style="margin-top:20px">'+title+'</h3><div class="dc" aria-live="polite"></div>');return card.lastElementChild};
-const show=(el,text)=>el.innerHTML='<b class="who">Bot Toko</b> <small>APP</small><div>'+md(text)+'</div>';
-
-const dm=box($("panel-botChat").querySelector(".card"),"Pratinjau DM");
-const drawDm=()=>show(dm,$("botChatMessage")?.value||"Pesan DM akan tampil di sini.");
-$("panel-botChat").addEventListener("input",drawDm);drawDm();
-
-const list=box($("panel-home").querySelector(".card"),"Pratinjau Pricelist");
-show(list,"Buka Beranda setelah login untuk memuat data.");
-const drawList=async()=>{try{
- const r=await fetch("/api/limited-inventory");if(!r.ok)return;
- const items=(await r.json()).items.filter(i=>i.stock>0);
- show(list,"### Pricelist Limited Item\n"+(items.slice(0,15).map(i=>"* "+i.name+" - "+i.stock+" - "+(i.price_idr?"Rp."+Number(i.price_idr).toLocaleString("id-ID"):"harga belum diatur")).join("\n")||"Belum ada item berstok.")+(items.length>15?"\n… "+(items.length-15)+" item lain":"")+"\n\nRingkasan data; susunan di Discord bisa berbeda dan juga memuat produk manual.");
-}catch{show(list,"Data inventory gagal dimuat.")}};
-new MutationObserver(()=>{if(!$("app").classList.contains("hidden"))drawList()}).observe($("app"),{attributeFilter:["class"]});
-document.querySelector('[data-tab="home"]').addEventListener("click",drawList);
-
-const icon=(n,s)=>'<img src="/icon-image/'+n+'.png" alt="" width="'+s+'" height="'+s+'" loading="lazy" decoding="async">';
-document.querySelector("#login .hero")?.insertAdjacentHTML("afterbegin",'<div style="display:flex;gap:12px;margin-bottom:8px">'+["price_tag","chat_bubble","checklist"].map(n=>icon(n,56)).join("")+'</div>');
-document.head.insertAdjacentHTML("beforeend",'<style>h1{font-size:clamp(20px,5vw,30px)}h2{font-size:clamp(17px,4vw,22px)}.card+.card{margin-top:16px}#panel-studio .card+.card{margin-top:0}@media(max-width:600px){.tabs{display:grid;grid-template-columns:1fr 1fr;position:static}.row>button{flex:1}}</style>');
+window.tab=n=>{if(n==="botChat")n="studio";if(n!=="studio"){base(n);$("panel-studio").classList.add("hidden");return}base("home");$("panel-home").classList.add("hidden");$("panel-botChat").classList.add("hidden");$("panel-studio").classList.remove("hidden");document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x.dataset.tab==="studio"));refresh().catch(e=>notice(e.message))};
+$("v2Json").value=JSON.stringify({flags:V2,components:[{type:10,content:"**DC STORE**\\nSelamat datang."}]},null,2);preview();
+if(!botPanel?.classList.contains("hidden"))botPanel.classList.add("hidden");
 })();
