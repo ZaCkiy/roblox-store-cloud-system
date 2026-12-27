@@ -143,15 +143,31 @@ const addComponent=(type,parentPath=null)=>{
   if(!parent)throw Error("Pilih parent yang valid terlebih dahulu.");
   if(type==="item"){
    if(Number(parent.type)!==24)throw Error("Item hanya dapat ditambahkan ke Collapsible.");
+   if(parent.items.length>=10)throw Error("Collapsible maksimal 10 item.");
    parent.items.push({label:"Item baru",expanded:false,components:[{type:10,content:"Konten item baru."}]});
    selectedPath=parentPath.concat(parent.items.length-1);setPayload(p);return;
   }
   if(type==="group"){
    if(Number(parent.type)!==25)throw Error("Grup hanya dapat ditambahkan ke Overflow Menu.");
+   if(parent.groups.length>=8)throw Error("Overflow Menu maksimal 8 grup.");
    parent.groups.push({label:"Grup baru",components:[defaultNode("menuAction")]});
    selectedPath=parentPath.concat(parent.groups.length-1);setPayload(p);return;
   }
   if(!Array.isArray(parent.components))throw Error("Komponen ini tidak menerima child.");
+  if(Number(parent.type)===17&&parent.components.length>=10)throw Error("Container maksimal 10 komponen.");
+  if(Number(parent.type)===9&&parent.components.length>=3)throw Error("Section maksimal 3 Text Display.");
+  if(Number(parent.type)===1){
+   const selectTypes=[3,5,6,7,8],current=parent.components.map(x=>Number(x.type)),next=Number(defaultNode(type)?.type);
+   if(selectTypes.includes(next)&&(current.length>0))throw Error("Action Row hanya dapat berisi satu Select Menu.");
+   if(!selectTypes.includes(next)&&current.some(x=>selectTypes.includes(x)))throw Error("Select Menu tidak dapat digabung dengan Button atau Overflow Menu.");
+   if(parent.components.length>=5)throw Error("Action Row maksimal 5 Button dan Overflow Menu.");
+  }
+  if(componentName(parent)==="Overflow Group"){
+   const menu=nodeIn(p.components,parentPath.slice(0,-1));
+   const total=(menu?.groups||[]).reduce((sum,g)=>sum+(g.components||[]).length,0);
+   if(total>=8)throw Error("Overflow Menu maksimal 8 Menu Action Item.");
+   if(parent.components.length>=8)throw Error("Satu grup maksimal 8 Menu Action Item.");
+  }
   list=parent.components;
  }
  let node=defaultNode(type);
