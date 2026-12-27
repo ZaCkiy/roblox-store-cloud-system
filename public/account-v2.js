@@ -48,7 +48,7 @@
       <div class="account-profile-copy"><strong id="accountName">Memuat akun...</strong><span id="accountMeta">Memeriksa sesi dan izin</span></div>
       <span id="accountRole" class="account-role">-</span>
     </section>
-    <section class="account-section">
+    <section class="account-section" id="accountConfigSection">
       <div class="account-section-heading"><div><h3>Discord Configuration</h3><p class="muted">Konfigurasi disimpan terenkripsi di D1. Worker bindings tetap menjadi fallback.</p></div><span class="account-status" id="discordConfigStatus">Memeriksa...</span></div>
       <div class="account-grid">
         <label>Application ID<input id="accApplicationId" inputmode="numeric" autocomplete="off" placeholder="Discord Application ID"></label>
@@ -129,7 +129,9 @@
       document.querySelectorAll(".account-owner-only").forEach(node => {
         node.hidden = account.role !== "owner";
       });
-      await loadConfig();
+      const canViewConfig = ["owner", "admin"].includes(account.role);
+      $("accountConfigSection").hidden = !canViewConfig;
+      if (canViewConfig) await loadConfig();
       if (account.role === "owner") await loadUsers();
     } catch (error) {
       $("accountName").textContent = "Sesi belum aktif";
