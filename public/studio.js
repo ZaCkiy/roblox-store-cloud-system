@@ -238,7 +238,7 @@ document.querySelector("#app").insertAdjacentHTML("beforeend",`
  <div class="studio-layout">
   <div class="card studio-editor">
    <label class="label" for="sDest">Kirim ke</label><select id="sDest"><option value="channel">Saluran Discord</option><option value="user">User / Direct Message</option></select>
-   <div id="destinationChannel"><label class="label" for="sCh">Saluran tujuan</label><select id="sCh"></select></div>
+   <div id="destinationChannel"><label class="label" for="sCh">Saluran tujuan</label><select id="sCh" data-discord-channel data-channel-status="studioChannelStatus"></select><small id="studioChannelStatus" class="muted" role="status" aria-live="polite">Channel dari Guild aktif.</small></div>
    <div id="destinationUser" class="hidden"><div id="botChatMount"></div></div>
    <div class="studio-section-heading"><div><h3>✎ Editor Components V2</h3><p class="muted">Tambahkan komponen atau edit struktur JSON secara langsung.</p></div><button class="secondary" id="toggleImport">Import JSON</button></div>
    <div id="importPanel" class="import-panel hidden"><label class="label" for="importJson">Paste JSON dari BuildCompose atau Discord</label><textarea id="importJson" rows="8" spellcheck="false" placeholder='{"flags":32768,"components":[{"type":10,"content":"Hello"}]}'></textarea><div class="row"><button id="applyImport">Terapkan JSON</button><button class="secondary" id="closeImport">Tutup</button></div></div>
