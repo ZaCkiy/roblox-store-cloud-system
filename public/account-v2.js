@@ -129,7 +129,7 @@
       document.querySelectorAll(".account-owner-only").forEach(node => {
         node.hidden = account.role !== "owner";
       });
-      const canViewConfig = ["owner", "admin"].includes(account.role);
+      const canViewConfig = account.role === "owner";
       $("accountConfigSection").hidden = !canViewConfig;
       if (canViewConfig) await loadConfig();
       if (account.role === "owner") await loadUsers();
