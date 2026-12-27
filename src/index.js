@@ -1,5 +1,5 @@
 import { verifyDiscordRequest, signSession, verifySessionCookie } from "./security.js";
-import { listLimitedInventory, saveLimitedItem, hideLimitedItem, publishLimitedListing, isLimitedListingStale } from "./rolimons.js";
+import { listLimitedInventory, saveLimitedItem, hideLimitedItem, publishLimitedListing } from "./rolimons.js";
 import { syncRobloxInventory } from "./roblox-inventory.js";
 import { registerCommands, upsertDashboard, discordApi, listGuildTextChannels } from "./discord.js";
 import { buildDashboardEmbed, dashboardData, rupiah, syncMemberCount } from "./store.js";
@@ -800,45 +800,22 @@ export default {
     }
   },
   async scheduled(event, env, ctx) {
+    if(event.cron!=="0 17 * * 1") return;
     env = await applyAccountRuntimeConfig(env);
     ctx.waitUntil((async()=>{
-      if(event.cron==="0 17 * * 1") {
-        try {
-          await syncRobloxInventory(env,{force:true});
-          await publishLimitedListing(env);
-        } catch(error) {
-          console.error("Weekly Roblox inventory listing automation failed:",error);
-        }
-        return;
-      }
-      // Retry inventory with provider cooldown respected, then publish the newest saved snapshot when Discord is behind.
       try {
-        const [state,lastUpdated]=await Promise.all([
-          env.DB.prepare("SELECT value FROM settings WHERE key='limited_inventory_sync_status'").first(),
-          env.DB.prepare("SELECT value FROM settings WHERE key='limited_inventory_last_updated_at'").first()
-        ]);
-        const lastSyncAt=Date.parse(lastUpdated?.value||"");
-        const inventoryIsStale=!Number.isFinite(lastSyncAt)||Date.now()-lastSyncAt>=15*60*1000;
-        if(state?.value!=="success"||inventoryIsStale) {
-          try { await syncRobloxInventory(env); }
-          catch(error) { console.warn("Roblox inventory retry pending:",error.message); }
+        // One weekly run: refresh Roblox inventory first, then publish only a fresh successful snapshot.
+        const sync = await syncRobloxInventory(env,{force:true});
+        if(sync?.cached) {
+          console.warn("Weekly listing skipped because Roblox inventory sync did not fetch a fresh snapshot.", {
+            status: sync.status || (sync.rate_limited ? "rate_limited" : "cooldown"),
+            last_updated_at: sync.last_updated_at || ""
+          });
+          return;
         }
-        const [freshUpdated,published,channel]=await Promise.all([
-          env.DB.prepare("SELECT value FROM settings WHERE key='limited_inventory_last_updated_at'").first(),
-          env.DB.prepare("SELECT value FROM settings WHERE key='limited_listing_last_published_at'").first(),
-          env.DB.prepare("SELECT value FROM settings WHERE key='limited_listing_channel_id'").first()
-        ]);
-        if(String(channel?.value||"").trim() && isLimitedListingStale(freshUpdated?.value,published?.value)) {
-          await publishLimitedListing(env);
-        }
+        await publishLimitedListing(env);
       } catch(error) {
-        console.warn("Roblox inventory retry or Discord listing publish pending:",error.message);
-      }
-      const payload = await buildDashboardEmbed(env);
-      try {
-        await upsertDashboard(env,payload);
-      } catch(error) {
-        console.warn("Dashboard channel update skipped; inventory listing sync remains independent:",error.message);
+        console.error("Weekly Roblox inventory sync or Discord listing failed:",error);
       }
     })());
   }

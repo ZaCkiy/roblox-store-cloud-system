@@ -440,7 +440,7 @@ export function buildLimitedListingComponents(items, timestamp = "", ticketChann
       content: "↳ Harga di bawah dapat berubah sewaktu-waktu sesuai value marketplace\n" +
         "↳ Harga di bawah telah di sesuaikan untuk harga market sekarang\n" +
         "↳ Jam Operasional: 15.00 – 22.00 WIB\n\n" +
-        "**Last Updated: " + formatted + " (Realtime)**"
+        "**Last Updated: " + formatted + " (Snapshot)**"
     },
     {
       type: 17,
