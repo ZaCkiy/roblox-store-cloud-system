@@ -133,8 +133,11 @@ const legacyPayload = m => {
   if (m.payload_json) return { ...JSON.parse(m.payload_json), allowed_mentions: { parse: [] } };
   return { content: m.content, allowed_mentions: { parse: [] }, components: m.label && m.url ? [{ type: 1, components: [{ type: 2, style: 5, label: m.label, url: m.url }] }] : [] };
 };
-const save = (env, m) => env.DB.prepare("INSERT OR REPLACE INTO studio_messages(id,channel_id,content,label,url,message_id,next_at,repeat_min,error,updated_at,destination_type,recipient_id,payload_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
-  .bind(m.id,m.channel_id,m.content,m.label,m.url,m.message_id,m.next_at,m.repeat_min,m.error,Date.now(),m.destination_type||"channel",m.recipient_id||"",m.payload_json||"").run();
+const save = async (env, m) => {
+  await env.DB.prepare("INSERT OR REPLACE INTO studio_messages(id,channel_id,content,label,url,message_id,next_at,repeat_min,error,updated_at,destination_type,recipient_id,payload_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    .bind(m.id,m.channel_id,m.content,m.label,m.url,m.message_id,m.next_at,m.repeat_min,m.error,Date.now(),m.destination_type||"channel",m.recipient_id||"",m.payload_json||"").run();
+  await env.DB.prepare("DELETE FROM studio_messages WHERE id NOT IN (SELECT id FROM studio_messages ORDER BY updated_at DESC, id DESC LIMIT 10)").run();
+};
 
 async function ensureSchema(env) {
   await table(env);
@@ -149,7 +152,7 @@ async function channels(env) {
   return listGuildTextChannels(env);
 }
 
-async function sendDiscordMessage(env, m, body) {
+export async function sendDiscordMessage(env, m, body) {
   let channelId = m.channel_id;
   if (m.destination_type === "user" && !m.message_id) {
     const dm = await call(env, "/users/@me/channels", "POST", { recipient_id: m.recipient_id });
@@ -157,9 +160,12 @@ async function sendDiscordMessage(env, m, body) {
   }
   if (!/^\d{15,22}$/.test(String(channelId || ""))) throw new Error("Channel tujuan tidak valid.");
   if (m.message_id) {
-    return call(env, `/channels/${channelId}/messages/${m.message_id}`, "PATCH", body);
+    const updated = await call(env, `/channels/${channelId}/messages/${m.message_id}`, "PATCH", body);
+    if (!updated?.id || String(updated.id) !== String(m.message_id)) throw new Error("Discord tidak mengonfirmasi pembaruan pesan yang sama.");
+    return { ...updated, channel_id: channelId };
   }
   const sent = await call(env, `/channels/${channelId}/messages`, "POST", body);
+  if (!sent?.id) throw new Error("Discord tidak mengembalikan Message ID. Pesan belum dapat dikonfirmasi terkirim.");
   return { ...sent, channel_id: channelId };
 }
 
@@ -168,7 +174,7 @@ async function api(request, env, ctx, url) {
   if (!check.ok) return json({ error: "Akses ditolak. Login sebagai owner atau admin." }, check.status);
   await ensureSchema(env);
   if (request.method === "GET") {
-    const { results } = await env.DB.prepare("SELECT * FROM studio_messages ORDER BY updated_at DESC LIMIT 50").all();
+    const { results } = await env.DB.prepare("SELECT * FROM studio_messages ORDER BY updated_at DESC, id DESC LIMIT 10").all();
     return json({ messages: results, channels: await channels(env) });
   }
   if (request.method !== "POST" || request.headers.get("origin") !== url.origin) return json({ error: "Permintaan tidak valid." }, 403);
@@ -187,14 +193,17 @@ async function api(request, env, ctx, url) {
     await env.DB.prepare("DELETE FROM studio_messages WHERE id=?").bind(String(b.id)).run();
     return json({ ok: true });
   }
-  const old = b.id ? await env.DB.prepare("SELECT * FROM studio_messages WHERE id=?").bind(String(b.id)).first() : null;
-  const destinationType = String(b.destination_type || old?.destination_type || "channel");
+  const requestedId = String(b.id || "").trim();
+  const old = requestedId ? await env.DB.prepare("SELECT * FROM studio_messages WHERE id=?").bind(requestedId).first() : null;
+  if (requestedId && !old) return json({ error: "Riwayat pesan tidak ditemukan. Muat ulang riwayat sebelum mengirim." }, 404);
+  // An edit always targets the original destination; the browser cannot redirect an existing message.
+  const destinationType = String(old?.destination_type || b.destination_type || "channel");
   if (!["channel","user"].includes(destinationType)) return json({ error: "Pilih tujuan Saluran atau User." }, 400);
   let payload;
   try { payload = normalizeComponentsV2(b.payload ?? (b.payload_json ? JSON.parse(b.payload_json) : null)); }
   catch (error) { return json({ error: error.message }, 400); }
-  const recipientId = destinationType === "user" ? String(b.recipient_id || old?.recipient_id || "") : "";
-  const channelId = destinationType === "channel" ? String(b.channel_id || old?.channel_id || "") : "";
+  const recipientId = destinationType === "user" ? String(old?.recipient_id || b.recipient_id || "") : "";
+  const channelId = destinationType === "channel" ? String(old?.channel_id || b.channel_id || "") : "";
   if (destinationType === "user" && !/^\d{15,22}$/.test(recipientId)) return json({ error: "Cari dan pilih penerima Discord terlebih dahulu." }, 400);
   if (destinationType === "channel" && !/^\d{15,22}$/.test(channelId)) return json({ error: "Pilih channel tujuan terlebih dahulu." }, 400);
   const at = Number(b.next_at) || null;
@@ -208,7 +217,8 @@ async function api(request, env, ctx, url) {
   if (m.message_id && destinationType !== (old?.destination_type || "channel")) return json({ error: "Tujuan pesan yang sudah terkirim tidak dapat diganti. Buat pesan baru." }, 400);
   if (m.message_id) {
     m.next_at = old.next_at; m.repeat_min = old.repeat_min;
-    await sendDiscordMessage(env, m, payload);
+    const updated = await sendDiscordMessage(env, m, payload);
+    m.message_id = updated.id;
   } else if (!m.next_at) {
     m.repeat_min = 0;
     const sent = await sendDiscordMessage(env, m, payload);
@@ -216,7 +226,7 @@ async function api(request, env, ctx, url) {
     if (destinationType === "user") m.channel_id = sent.channel_id;
   }
   await save(env, m);
-  return json({ ok: true, id: m.id, message_id: m.message_id, destination_type: destinationType });
+  return json({ ok: true, action: old?.message_id ? "updated" : old ? "sent" : "created", id: m.id, message_id: m.message_id, channel_id: m.channel_id, destination_type: destinationType });
 }
 
 export async function runDue(env, now = Date.now()) {
