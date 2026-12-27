@@ -16,7 +16,7 @@ test("Discord listing keeps the requested Components V2 structure and header", (
   assert.match(components[1].content, /Harga di bawah dapat berubah sewaktu-waktu sesuai value marketplace/);
   assert.match(components[1].content, /Harga di bawah telah di sesuaikan untuk harga market sekarang/);
   assert.match(components[1].content, /Jam Operasional: 15\.00 – 22\.00 WIB/);
-  assert.match(components[1].content, /Last Updated: 27\/12\/2026-07:08 \(Realtime\)/);
+  assert.match(components[1].content, /Last Updated: 27\/12\/2026-07:08 \(Snapshot\)/);
   const collection = components[2];
   assert.equal(collection.accent_color, 15548997);
   assert.deepEqual(collection.components.map(component => component.type), [10, 14, 10]);
@@ -58,7 +58,7 @@ test("LIVE and OTHER each render three aligned columns and zero-stock items are 
 test("Discord listing uses safe fallback ticket channel when configuration is invalid", () => {
   const components = buildLimitedListingComponents([], "", "invalid");
   assert.equal(components[4].content, "OrderHere <#1585622348642394185>");
-  assert.match(components[1].content, /Last Updated: Belum tersedia \(Realtime\)/);
+  assert.match(components[1].content, /Last Updated: Belum tersedia \(Snapshot\)/);
 });
 
 
