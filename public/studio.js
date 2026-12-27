@@ -98,7 +98,7 @@ const renderButton=n=>{
  const style=Number(n.style||1),styleName=({1:"primary",2:"secondary",3:"success",4:"danger",5:"link",6:"premium"})[style]||"secondary";
  const emoji=n.emoji?(n.emoji.id?'<img class="v2-button-emoji" src="https://cdn.discordapp.com/emojis/'+esc(n.emoji.id)+'.'+(n.emoji.animated?'gif':'png')+'?size=32" alt="">':esc(n.emoji.name||"")):"";
  const label=renderInlineMarkdown(n.label||"Button");
- if(style===5&&n.url)return '<a class="v2-button style-'+styleName+'" href="'+esc(n.url)+'" target="_blank" rel="noopener noreferrer">'+emoji+label+'<span class="v2-button-external" aria-hidden="true">↗</span></a>';
+ if(style===5&&n.url)return '<a class="v2-button style-'+styleName+'" href="'+esc(n.url)+'" target="_blank" rel="noopener noreferrer">'+emoji+label+'<svg class="v2-button-external" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3h8v8M13 3 6 10M11 9v4H3V5h4"/></svg></a>';
  return '<button type="button" class="v2-button style-'+styleName+'" disabled aria-disabled="true">'+emoji+label+'</button>';
 };
 const renderNode=n=>{
@@ -280,6 +280,7 @@ const refresh=async()=>{
    const status=m.error?'<span class="studio-history-status error">Gagal · '+esc(m.error)+'</span>':m.message_id?'<span class="studio-history-status success">Terkirim</span>':m.next_at?'<span class="studio-history-status scheduled">Terjadwal</span>':'<span class="studio-history-status draft">Draft</span>';
    return '<article class="studio-history-item" data-history-id="'+esc(m.id)+'"><div class="studio-history-main"><div class="studio-history-heading"><b>'+esc(destination)+'</b>'+status+'</div><div class="studio-history-content">'+esc(historyText(m))+'</div><div class="studio-history-dates"><span>Dibuat · '+esc(dateLabel(created))+'</span>'+(isUpdated?'<span>Diperbarui · '+esc(dateLabel(updated))+'</span>':'')+'</div></div><div class="studio-history-actions"><button type="button" class="secondary" data-edit="'+esc(m.id)+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16.5-.8 4.3 4.3-.8L19 8.5 15.5 5 4 16.5ZM13.8 6.7l3.5 3.5"/></svg><span>Edit</span></button><button type="button" class="danger" data-del="'+esc(m.id)+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5"/></svg><span>Hapus</span></button></div></article>';
   }).join("")||'<p class="muted">Belum ada pesan.</p>';
+  preview();
 };
 const reset=()=>{editing=null;components=[];selectedPath=[0];$("v2Send").textContent="Kirim pesan";$("sDest").disabled=false;$("sCh").disabled=false;$("sRep").disabled=false;$("sAt").disabled=false;$("v2Json").value=JSON.stringify({flags:V2,components:[{type:10,content:"**Pesan baru DC STORE**"}]},null,2);$("sDest").value="channel";$("destinationChannel").classList.remove("hidden");$("destinationUser").classList.add("hidden");$("sCh").disabled=false;$("sAt").value="";$("sRep").value="0";renderStructure();preview()};
 const send=async()=>{
