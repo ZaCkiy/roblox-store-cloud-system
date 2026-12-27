@@ -164,7 +164,7 @@ export async function syncRobloxInventory(env, { force = false } = {}) {
   const failures = Number(await getSetting(env, "limited_inventory_429_count", "0")) || 0;
   try {
     const inventory = await fetchRobloxCollectibles(userId, apiKey);
-    const existing = await env.DB.prepare("SELECT item_id,stock,rap,value,thumbnail_url FROM limited_inventory_items").all();
+    const existing = await env.DB.prepare("SELECT item_id,stock,rap,value,thumbnail_url,collection_name FROM limited_inventory_items").all();
     const existingById = new Map((existing.results || []).map(row => [String(row.item_id), row]));
     const payload = inventory.items.map(item => {
       const old = existingById.get(item.item_id) || {};
