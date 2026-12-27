@@ -5,8 +5,17 @@ import {
   fetchRobloxCollectibles,
   calculateRobloxBackoff,
   countChangedInventoryItems,
+  resolveSyncedCollection,
   getRobloxCooldown
 } from "../src/roblox-inventory.js";
+
+test("Update Now restores hidden items to LIVE and preserves OTHER collection", () => {
+  assert.equal(resolveSyncedCollection("HIDDEN"), "LIVE");
+  assert.equal(resolveSyncedCollection("hidden"), "LIVE");
+  assert.equal(resolveSyncedCollection("LIVE"), "LIVE");
+  assert.equal(resolveSyncedCollection("OTHER"), "OTHER");
+  assert.equal(resolveSyncedCollection(null), "LIVE");
+});
 
 test("counts changed, new, and removed inventory rows without undefined identifiers", () => {
   const existing = [

@@ -195,7 +195,7 @@ async function saveLimitedItem(itemId){
 async function deleteLimitedItem(itemId){
  const item=(state?.rolimonsInventory?.items||[]).find(row=>String(row.item_id)===String(itemId));
  const name=item?.name||("Item #"+itemId);
- if(!confirm("Hapus "+name+" dari LIVE COLLECTION? Item akan disembunyikan dari Control Panel dan listing Discord, serta tidak muncul kembali saat sinkronisasi inventory Roblox."))return;
+ if(!confirm("Hapus "+name+" dari LIVE COLLECTION? Item akan disembunyikan sampai Update Now berhasil membaca item tersebut kembali dari inventory Roblox."))return;
  const buttons=[...document.querySelectorAll('button[data-id="'+CSS.escape(String(itemId))+'"]')];
  buttons.forEach(button=>{button.disabled=true});
  try{
