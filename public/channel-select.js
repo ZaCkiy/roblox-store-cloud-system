@@ -19,6 +19,10 @@
     select.dataset.guildId = channels[0]?.guildId || "";
     select.disabled = channels.length === 0;
     select.setAttribute("aria-busy", "false");
+    const status = select.dataset.channelStatus ? document.getElementById(select.dataset.channelStatus) : null;
+    if (status) status.textContent = channels.length
+      ? (channels.length + " channel tersedia dari " + (channels[0]?.guildName || "Guild aktif") + ".")
+      : "Tidak ada channel teks yang dapat diakses bot pada Guild ini.";
   }
 
   async function fetchChannels() {
