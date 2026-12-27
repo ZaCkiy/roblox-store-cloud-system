@@ -7,6 +7,13 @@ const json = (data, status = 200) => Response.json(data, { status });
 const COMPONENTS_V2 = 32768;
 const MAX_COMPONENTS = 40;
 const MAX_TEXT = 4000;
+const assertHttpUrl = (value, label) => {
+  if (typeof value !== "string" || !value.trim()) throw new Error(label + " wajib diisi dengan URL lengkap.");
+  let parsed;
+  try { parsed = new URL(value.trim()); } catch { throw new Error(label + " tidak valid. Masukkan URL lengkap, misalnya https://example.com. Teks kata kunci bukan URL."); }
+  if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname || parsed.username || parsed.password || /\s/.test(value)) throw new Error(label + " harus menggunakan http:// atau https://, memiliki nama domain yang valid, dan tidak boleh memuat kredensial.");
+  return parsed.href;
+};
 const table = env => env.DB.prepare("CREATE TABLE IF NOT EXISTS studio_messages(id TEXT PRIMARY KEY,channel_id TEXT,content TEXT,label TEXT,url TEXT,message_id TEXT,next_at INTEGER,repeat_min INTEGER,error TEXT,updated_at INTEGER,created_at INTEGER DEFAULT 0,destination_type TEXT DEFAULT 'channel',recipient_id TEXT DEFAULT '',payload_json TEXT DEFAULT '')").run();
 const call = (env, path, method, body) => discordApi(path, env.DISCORD_BOT_TOKEN, { method, ...(body && { body: JSON.stringify(body) }) });
 
@@ -95,26 +102,38 @@ export function normalizeComponentsV2(input) {
         const style = Number(node.style);
         if (![1, 2, 3, 4, 5, 6].includes(style)) throw new Error("Button style harus 1 sampai 6.");
         if (node.label != null && (typeof node.label !== "string" || node.label.length > 80)) throw new Error("Label Button maksimal 80 karakter.");
-        if (style === 5 && (!node.url || node.custom_id != null)) throw new Error("Link Button wajib memiliki url dan tidak boleh memiliki custom_id.");
-        if (style === 6 && (!node.sku_id || node.custom_id != null || node.url != null)) throw new Error("Premium Button wajib memiliki sku_id.");
-        if (style >= 1 && style <= 4 && (!node.custom_id || node.url != null)) throw new Error("Button aksi wajib memiliki custom_id dan tidak boleh memiliki url.");
+        if (style === 5) {
+          if (node.custom_id != null || node.sku_id != null) throw new Error("Link Button hanya boleh memakai URL, hapus custom_id atau sku_id.");
+          assertHttpUrl(node.url, "Link Button URL");
+        }
+        if (style === 6 && (!node.sku_id || node.custom_id != null || node.url != null)) throw new Error("Premium Button wajib memiliki sku_id dan tidak boleh memiliki custom_id atau URL.");
+        if (style >= 1 && style <= 4) {
+          if (typeof node.custom_id !== "string" || !node.custom_id.trim() || node.custom_id.length > 100 || node.url != null || node.sku_id != null) throw new Error("Button aksi wajib memiliki custom_id 1-100 karakter dan tidak boleh memiliki URL atau sku_id.");
+        }
       }
       if (type === 26) {
         const style = Number(node.style ?? 1);
         if (typeof node.label !== "string" || node.label.length < 1 || node.label.length > 80) throw new Error("Label Menu Action Item harus 1 sampai 80 karakter.");
         if (![1, 2, 3].includes(style)) throw new Error("Menu Action Item style harus 1 sampai 3.");
-        if (style === 3 && (!node.url || node.custom_id != null)) throw new Error("Link Menu Action Item wajib memiliki url.");
-        if (style !== 3 && (!node.custom_id || node.url != null)) throw new Error("Menu Action Item aksi wajib memiliki custom_id.");
+        if (style === 3) {
+          if (node.custom_id != null) throw new Error("Link Menu Action Item tidak boleh memiliki custom_id.");
+          assertHttpUrl(node.url, "Menu Action Item URL");
+        } else if (typeof node.custom_id !== "string" || !node.custom_id.trim() || node.custom_id.length > 100 || node.url != null) throw new Error("Menu Action Item aksi wajib memiliki custom_id 1-100 karakter dan tidak boleh memiliki URL.");
       }
-      if (type === 11 && node.size != null && ![0, 1, 2, 3, 4].includes(Number(node.size))) throw new Error("Thumbnail size harus 0 sampai 4.");
+      if (type === 11) {
+        if (node.size != null && ![0, 1, 2, 3, 4].includes(Number(node.size))) throw new Error("Thumbnail size harus 0 sampai 4.");
+        assertHttpUrl(node.media?.url, "Thumbnail URL");
+      }
       if (type === 12) {
         if (!Array.isArray(node.items) || node.items.length < 1 || node.items.length > 10) throw new Error("Media Gallery harus memiliki 1 sampai 10 items.");
         for (const item of node.items) {
           if (!item || typeof item !== "object" || !item.media || typeof item.media.url !== "string" || !item.media.url.trim()) throw new Error("Setiap gambar Media Gallery wajib memiliki URL atau hasil upload.");
+          assertHttpUrl(item.media.url, "Media Gallery URL");
           if (item.description != null && (typeof item.description !== "string" || item.description.length > 1024)) throw new Error("Alt text Media Gallery maksimal 1.024 karakter.");
           if (item.spoiler != null && typeof item.spoiler !== "boolean") throw new Error("Spoiler Media Gallery harus boolean.");
         }
       }
+      if (type === 13) assertHttpUrl(node.file?.url, "File URL");
     }
     if (chars.value > MAX_TEXT) throw new Error("Total teks Text Display maksimal 4.000 karakter.");
   };

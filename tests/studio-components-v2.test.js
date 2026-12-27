@@ -163,3 +163,49 @@ test("does not treat a missing edit history ID as a new message", async () => {
   const studio = await source(new URL("../src/studio.js", import.meta.url), "utf8");
   assert.match(studio, /if \(requestedId && !old\) return json\(\{ error:/);
 });
+
+test("rejects link buttons with plain text or non-HTTP URL schemes before Discord API", () => {
+  const make = url => ({ flags: 32768, components: [{ type: 1, components: [{ type: 2, style: 5, label: "Open", url }] }] });
+  assert.throws(() => normalizeComponentsV2(make("mobile legends, mobile legends bang bang, dyrroth gameplay")), /URL lengkap|http:\/\/ atau https:\/\//i);
+  assert.throws(() => normalizeComponentsV2(make("javascript:alert(1)")), /http:\/\/ atau https:\/\//i);
+  assert.throws(() => normalizeComponentsV2(make("discord://channels/123")), /http:\/\/ atau https:\/\//i);
+  assert.throws(() => normalizeComponentsV2(make("https://user:pass@example.com")), /kredensial/i);
+});
+
+test("accepts HTTP and HTTPS links and preserves URL query strings", () => {
+  for (const url of ["https://example.com/path?q=robux&ref=dc", "http://example.com"]) {
+    const result = normalizeComponentsV2({ flags: 32768, components: [{ type: 1, components: [{ type: 2, style: 5, label: "Open", url }] }] });
+    assert.equal(result.components[0].components[0].url, url);
+  }
+});
+
+test("validates link-style Menu Action Item URLs and action custom IDs", () => {
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 1, components: [{ type: 25, groups: [{ components: [{ type: 26, style: 3, label: "Open", url: "search keywords only" }] }] }] }] }), /URL lengkap|http:\/\/ atau https:\/\//i);
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 1, components: [{ type: 2, style: 1, label: "Action", custom_id: "x".repeat(101) }] }] }), /custom_id 1-100/i);
+});
+
+test("rejects invalid media URLs before Discord API", () => {
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{
+    type: 9, components: [{ type: 10, content: "Image" }],
+    accessory: { type: 11, media: { url: "upload image keyword" } }
+  }] }), /Thumbnail URL.*URL lengkap|Thumbnail URL.*http/i);
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 12, items: [{ media: { url: "file:///tmp/image.png" } }] }] }), /Media Gallery URL.*http/i);
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 13, file: { url: "not a URL" } }] }), /File URL.*URL lengkap|File URL.*http/i);
+});
+
+
+test("Message Studio preview blocks unsafe and credential-bearing link URLs", async () => {
+  const { readFile } = await import("node:fs/promises");
+  const { runInNewContext } = await import("node:vm");
+  const source = await readFile(new URL("../public/studio.js", import.meta.url), "utf8");
+  const start = source.indexOf("const safePreviewHttpUrl=");
+  const end = source.indexOf("const renderButton=", start);
+  assert.ok(start >= 0 && end > start, "preview URL guard must exist before renderButton");
+  const safePreviewHttpUrl = runInNewContext(source.slice(start, end) + " safePreviewHttpUrl", { URL });
+  assert.equal(safePreviewHttpUrl("javascript:alert(1)"), null);
+  assert.equal(safePreviewHttpUrl("data:text/html,<script>alert(1)</script>"), null);
+  assert.equal(safePreviewHttpUrl("https://user:pass@example.com"), null);
+  assert.equal(safePreviewHttpUrl("https://example.com/path?q=robux&ref=dc"), "https://example.com/path?q=robux&ref=dc");
+  assert.ok(source.includes("if(style===5&&previewUrl)"));
+  assert.ok(source.includes('title="URL tidak valid, gunakan http:// atau https://"'));
+});

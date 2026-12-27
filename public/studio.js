@@ -94,12 +94,20 @@ const renderDiscordText=value=>{
  flushList();
  return out.join("");
 };
+const safePreviewHttpUrl=value=>{
+ try{
+  const url=new URL(String(value??"").trim());
+  if(!["http:","https:"].includes(url.protocol)||!url.hostname||url.username||url.password)return null;
+  return url.href;
+ }catch{return null}
+};
 const renderButton=n=>{
  const style=Number(n.style||1),styleName=({1:"primary",2:"secondary",3:"success",4:"danger",5:"link",6:"premium"})[style]||"secondary";
  const emoji=n.emoji?(n.emoji.id?'<img class="v2-button-emoji" src="https://cdn.discordapp.com/emojis/'+esc(n.emoji.id)+'.'+(n.emoji.animated?'gif':'png')+'?size=32" alt="">':esc(n.emoji.name||"")):"";
  const label=renderInlineMarkdown(n.label||"Button");
- if(style===5&&n.url)return '<a class="v2-button style-'+styleName+'" href="'+esc(n.url)+'" target="_blank" rel="noopener noreferrer">'+emoji+label+'<svg class="v2-button-external" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3h8v8M13 3 6 10M11 9v4H3V5h4"/></svg></a>';
- return '<button type="button" class="v2-button style-'+styleName+'" disabled aria-disabled="true">'+emoji+label+'</button>';
+ const previewUrl=style===5?safePreviewHttpUrl(n.url):null;
+ if(style===5&&previewUrl)return '<a class="v2-button style-'+styleName+'" href="'+esc(previewUrl)+'" target="_blank" rel="noopener noreferrer">'+emoji+label+'<svg class="v2-button-external" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3h8v8M13 3 6 10M11 9v4H3V5h4"/></svg></a>';
+ return '<button type="button" class="v2-button style-'+styleName+'" disabled aria-disabled="true"'+(style===5?' title="URL tidak valid, gunakan http:// atau https://"':'')+'>'+emoji+label+'</button>';
 };
 const renderNode=n=>{
  if(!n||typeof n!=="object")return "";
@@ -218,6 +226,13 @@ const renderProperties=()=>{
  let n;try{n=nodeAt(selectedPath)}catch{}
  if(!n){host.innerHTML='<p class="muted">Pilih komponen pada Message Structure untuk mengedit propertinya.</p>';return}
  const heading='<div class="v2-properties-heading"><div><h4>'+esc(componentName(n))+'</h4><p class="muted">Edit properti komponen yang dipilih. Perubahan langsung tersinkron ke preview dan JSON.</p></div><span class="badge info">type '+esc(n.type??"wrapper")+'</span></div>';
+ if(Number(n.type)===2||Number(n.type)===26){
+  const menuAction=Number(n.type)===26,style=Number(n.style??1),styles=menuAction?[[1,"Primary"],[2,"Secondary"],[3,"Link"]]:[[1,"Primary"],[2,"Secondary"],[3,"Success"],[4,"Danger"],[5,"Link"],[6,"Premium"]];
+  const field=(key,label,value,type="text",hint="")=>'<div class="v2-property-row"><label class="label" for="v2-prop-'+key+'">'+label+'</label><input id="v2-prop-'+key+'" type="'+type+'" data-prop="'+key+'" data-kind="string" value="'+esc(String(value??""))+'">'+(hint?'<small class="muted">'+hint+'</small>':'')+'</div>';
+  const styleSelect='<div class="v2-property-row"><label class="label" for="v2-prop-style">Button style</label><select id="v2-prop-style" data-prop="style" data-kind="number">'+styles.map(([value,label])=>'<option value="'+value+'" '+(style===value?'selected':'')+'>'+value+' · '+label+'</option>').join("")+'</select></div>';
+  host.innerHTML=heading+field("label","Label",n.label||"")+styleSelect+(style===(menuAction?3:5)?field("url","URL",n.url||"","url","Wajib diawali https:// atau http://. Teks pencarian atau kata kunci bukan URL."):style===(menuAction?0:6)?field("sku_id","Discord SKU ID",n.sku_id||""):field("custom_id","Action ID",n.custom_id||"","text","ID unik 1-100 karakter. Tombol action membutuhkan handler interaction yang sesuai."))+(n.emoji?'<div class="v2-property-row"><label class="label">Emoji (JSON)</label><textarea data-prop="emoji" data-kind="json" rows="3">'+esc(JSON.stringify(n.emoji,null,2))+'</textarea></div>':'');
+  return;
+ }
  if(Number(n.type)===12){
   const items=Array.isArray(n.items)?n.items:[];
   host.innerHTML=heading+'<div class="v2-gallery-editor"><div class="v2-gallery-editor-head"><b>Images</b><span class="muted">'+items.length+' / 10</span></div>'+items.map((item,index)=>'<article class="v2-gallery-edit-item"><div class="v2-gallery-edit-top"><b>Image '+(index+1)+'</b><button type="button" class="danger" data-gallery-remove="'+index+'" aria-label="Hapus gambar">Hapus</button></div>'+(item.media?.url?'<img class="v2-gallery-thumb" loading="lazy" src="'+esc(item.media.url)+'" alt="'+esc(item.description||"Preview gambar")+'">':'<div class="v2-gallery-empty">Belum ada gambar</div>')+'<label class="label">Image URL</label><input type="url" data-gallery-url="'+index+'" value="'+esc(item.media?.url||"")+'" placeholder="https://example.com/image.png"><label class="label">Upload image</label><input type="file" data-gallery-file="'+index+'" accept="image/png,image/jpeg,image/webp,image/gif"><label class="label">Description (Alt Text)</label><input type="text" maxlength="1024" data-gallery-alt="'+index+'" value="'+esc(item.description||"")+'" placeholder="Deskripsi gambar"><label class="check"><input type="checkbox" data-gallery-spoiler="'+index+'" '+(item.spoiler?'checked':'')+'><span>Spoiler</span></label></article>').join("")+'<button type="button" class="secondary" data-gallery-add '+(items.length>=10?'disabled':'')+'>＋ Add Image</button><p class="muted">Format PNG, JPG, WEBP, GIF. Maksimal 4 MB per gambar. Upload disimpan di Cloudflare D1 dan URL-nya dapat dipakai kembali.</p></div>';
@@ -365,7 +380,7 @@ $("v2Properties").addEventListener("change",async e=>{
   return;
  }
 });
-$("v2Properties").addEventListener("change",e=>{const key=e.target.dataset.prop;if(!key)return;try{updateTree(p=>{const list=listAt(p.components,selectedPath);const n=list[selectedPath.at(-1)];const kind=e.target.dataset.kind;if(kind==="json"){try{n[key]=JSON.parse(e.target.value)}catch{throw Error("Properti "+key+" harus berupa JSON valid.")}}else n[key]=kind==="number"?Number(e.target.value):kind==="boolean"?e.target.checked:kind==="color"?parseInt(e.target.value.slice(1),16):e.target.value})}catch(err){notice(err.message);renderProperties()}});
+$("v2Properties").addEventListener("change",e=>{const key=e.target.dataset.prop;if(!key)return;try{updateTree(p=>{const list=listAt(p.components,selectedPath);const n=list[selectedPath.at(-1)];const kind=e.target.dataset.kind;if(kind==="json"){try{n[key]=JSON.parse(e.target.value)}catch{throw Error("Properti "+key+" harus berupa JSON valid.")}}else n[key]=kind==="number"?Number(e.target.value):kind==="boolean"?e.target.checked:kind==="color"?parseInt(e.target.value.slice(1),16):e.target.value;if(key==="style"&&(Number(n.type)===2||Number(n.type)===26)){const style=Number(n.style),isMenu=Number(n.type)===26,linkStyle=isMenu?3:5;if(style===linkStyle){delete n.custom_id;delete n.sku_id;if(!n.url)n.url="https://example.com"}else if(!isMenu&&style===6){delete n.custom_id;delete n.url;if(!n.sku_id)n.sku_id=""}else{delete n.url;delete n.sku_id;if(!n.custom_id)n.custom_id="studio_action_"+crypto.randomUUID().replace(/-/g,"").slice(0,16)}}})}catch(err){notice(err.message);renderProperties()}});
 
 $("v2Send").onclick=send; $("sNew").onclick=reset;$("sNewBottom").onclick=reset;
 $("sList").addEventListener("click",async e=>{
