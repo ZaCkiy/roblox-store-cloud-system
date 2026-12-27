@@ -69,7 +69,7 @@ async function sendDiscordMessage(env, m, body) {
     channelId = dm.id;
   }
   if (!/^\d{15,22}$/.test(String(channelId || ""))) throw new Error("Channel tujuan tidak valid.");
-  if (m.message_id && m.destination_type !== "user") {
+  if (m.message_id) {
     return call(env, `/channels/${channelId}/messages/${m.message_id}`, "PATCH", body);
   }
   const sent = await call(env, `/channels/${channelId}/messages`, "POST", body);
