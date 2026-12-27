@@ -14,14 +14,32 @@ const parsePayload=raw=>{
  if(p&&typeof p==="object"&&!Array.isArray(p)&&p.message&&typeof p.message==="object"&&!p.components)p=p.message;
  if(p&&typeof p==="object"&&!Array.isArray(p)&&p.payload&&typeof p.payload==="object"&&!p.components)p=p.payload;
  if(Array.isArray(p))p={flags:V2,components:p};
- if(!p||typeof p!=="object"||!Array.isArray(p.components)||!p.components.length)throw Error("JSON harus berisi array components.");
+ if(!p||typeof p!=="object"||!Array.isArray(p.components))throw Error("JSON harus berisi array components.");
  if(p.content!=null||p.embeds!=null)throw Error("Components V2 tidak dapat dicampur dengan content atau embeds legacy.");
  p.flags=Number(p.flags??V2);
  if((p.flags&V2)!==V2)throw Error("Message flag 32768 wajib aktif.");
  let count=0,chars=0;
- const walk=a=>a.forEach(x=>{if(!x||typeof x!=="object"||!Number.isInteger(Number(x.type)))throw Error("Component harus memiliki type angka.");count++;if(x.type===10)chars+=String(x.content||"").length;for(const k of ["components","items"])if(Array.isArray(x[k]))walk(x[k]);if(x.accessory)walk([x.accessory])});
+ const walk=(nodes,{countNodes=true}={})=>nodes.forEach(x=>{
+  if(!x||typeof x!=="object"||!Number.isInteger(Number(x.type)))throw Error("Component harus memiliki type angka.");
+  const type=Number(x.type);
+  if(countNodes && type!==24 && type!==25 && type!==26)count++;
+  if(type===10)chars+=String(x.content||"").length;
+  if(type===24){
+   if(!Array.isArray(x.items)||x.items.length<1||x.items.length>10)throw Error("Collapsible harus memiliki 1 sampai 10 items.");
+   walk(x.items,{countNodes:false});
+  } else if(type===25){
+   const groups=Array.isArray(x.groups)?x.groups:[];
+   const menuItems=groups.reduce((n,g)=>n+(Array.isArray(g.items)?g.items.length:0),0);
+   if(groups.length<1||groups.length>8||menuItems>8)throw Error("Overflow Menu mendukung 1 sampai 8 groups dan maksimal 8 Menu Action Items.");
+   groups.forEach(g=>{if(Array.isArray(g.items))walk(g.items,{countNodes:false})});
+  } else {
+   if(Array.isArray(x.components))walk(x.components);
+   if(Array.isArray(x.items)&&type!==12)walk(x.items);
+  }
+  if(x.accessory)walk([x.accessory]);
+ });
  walk(p.components);
- if(count>40)throw Error("Maksimal 40 components.");if(chars>4000)throw Error("Total Text Display maksimal 4.000 karakter.");
+ if(count>40)throw Error("Maksimal 40 counted components.");if(chars>4000)throw Error("Total Text Display maksimal 4.000 karakter.");
  return {flags:p.flags,components:p.components,allowed_mentions:p.allowed_mentions||{parse:[]}};
 };
 const renderNode=n=>{
@@ -57,7 +75,9 @@ const preview=()=>{
 };
 const setPayload=p=>{$("v2Json").value=JSON.stringify(parsePayload(p),null,2);renderStructure();preview()};
 let selectedPath=[];
-const nodeAt=path=>path.reduce((a,i)=>a?.[i],parsePayload($("v2Json").value).components);
+const childList=n=>Array.isArray(n?.components)?n.components:Array.isArray(n?.items)&&![12].includes(Number(n.type))?n.items:null;
+const nodeAt=path=>{let list=parsePayload($("v2Json").value).components,node=null;for(const i of path){node=list?.[i];if(!node)return null;list=childList(node)}return node};
+const listAt=(root,path)=>{let list=root;for(const i of path.slice(0,-1)){const node=list?.[i];list=childList(node);if(!list)throw Error("Jalur komponen tidak valid.")}return list};
 const updateTree=fn=>{const p=parsePayload($("v2Json").value);fn(p);$("v2Json").value=JSON.stringify(p,null,2);renderStructure();preview()};
 const componentName=n=>({1:"Action Row",2:"Button",9:"Section",10:"Text Display",11:"Thumbnail",12:"Media Gallery",13:"File",14:"Separator",17:"Container",24:"Collapsible",25:"Overflow Menu",26:"Menu Action"}[n.type]||"Component "+n.type);
 const renderStructure=()=>{
@@ -71,8 +91,8 @@ const renderProperties=()=>{
  const host=$("v2Properties");if(!host)return;
  let n;try{n=nodeAt(selectedPath)}catch{}
  if(!n){host.innerHTML='<p class="muted">Pilih komponen pada Message Structure untuk mengedit propertinya.</p>';return}
- const fields=Object.entries(n).filter(([k,v])=>!["components","items","accessory","media","file","emoji","options","channel_types"].includes(k)&&["string","number","boolean"].includes(typeof v));
- host.innerHTML='<h4>'+esc(componentName(n))+'</h4>'+fields.map(([k,v])=>'<label class="label">'+esc(k)+'</label><input data-prop="'+esc(k)+'" value="'+esc(String(v))+'" data-kind="'+typeof v+'">').join("")+'<p class="muted">Properti kompleks seperti media, accessory, dan nested components dapat dipilih dari struktur atau diedit melalui JSON lanjutan.</p>';
+ const fields=Object.entries(n).filter(([k])=>!["components","items"].includes(k));
+ host.innerHTML='<h4>'+esc(componentName(n))+'</h4>'+fields.map(([k,v])=>{const complex=v!==null&&typeof v==="object";const value=complex?JSON.stringify(v,null,2):String(v??"");return '<label class="label">'+esc(k)+'</label>'+(complex?'<textarea data-prop="'+esc(k)+'" data-kind="json" rows="4">'+esc(value)+'</textarea>':'<input data-prop="'+esc(k)+'" value="'+esc(value)+'" data-kind="'+typeof v+'">')}).join("")+'<p class="muted">Edit properti langsung di sini. Komponen anak tetap tersedia pada Message Structure.</p>';
 };
 
 const addComponent=type=>{
@@ -142,9 +162,9 @@ $("v2Structure").addEventListener("click",e=>{
  const path=(pick||up||down||remove)?.dataset; if(!path)return;
  const key=pick?"select":up?"up":down?"down":"remove";const indices=path[key].split(".").map(Number);
  if(key==="select"){selectedPath=indices;renderStructure();return}
- updateTree(p=>{let list=p.components;for(const i of indices.slice(0,-1))list=list[i].components||list[i].items;const i=indices.at(-1);if(key==="remove"){list.splice(i,1);selectedPath=[]}else{const j=i+(key==="up"?-1:1);[list[i],list[j]]=[list[j],list[i]];selectedPath=indices.slice(0,-1).concat(j)}});
+ updateTree(p=>{const list=listAt(p.components,indices);const i=indices.at(-1);if(key==="remove"){list.splice(i,1);selectedPath=[]}else{const j=i+(key==="up"?-1:1);[list[i],list[j]]=[list[j],list[i]];selectedPath=indices.slice(0,-1).concat(j)}});
 });
-$("v2Properties").addEventListener("change",e=>{const key=e.target.dataset.prop;if(!key)return;updateTree(p=>{let n=p.components;for(const i of selectedPath)n=n[i].components||n[i].items;const kind=e.target.dataset.kind; n[key]=kind==="number"?Number(e.target.value):kind==="boolean"?e.target.value==="true":e.target.value})});
+$("v2Properties").addEventListener("change",e=>{const key=e.target.dataset.prop;if(!key)return;updateTree(p=>{const list=listAt(p.components,selectedPath);const n=list[selectedPath.at(-1)];const kind=e.target.dataset.kind;if(kind==="json"){try{n[key]=JSON.parse(e.target.value)}catch{throw Error("Properti "+key+" harus berupa JSON valid.")}}else n[key]=kind==="number"?Number(e.target.value):kind==="boolean"?e.target.value==="true":e.target.value})});
 
 $("v2Send").onclick=send; $("sNew").onclick=reset;$("sNewBottom").onclick=reset;
 $("sList").addEventListener("click",async e=>{
