@@ -12,9 +12,9 @@ test("normalizes a Components V2 array and applies required message flag", () =>
 test("normalizes escaped newline sequences in Text Display content for Discord rendering", () => {
   const result = normalizeComponentsV2({
     flags: 32768,
-    components: [{ type: 10, content: "DC STORE\\\\nSelamat datang.\\\\n### HALO" }]
+    components: [{ type: 10, content: "DC STORE\\nSelamat datang.\\n### HALO" }]
   });
-  assert.equal(result.components[0].content, "DC STORE\\nSelamat datang.\\n### HALO");
+  assert.equal(result.components[0].content, "DC STORE\nSelamat datang.\n### HALO");
 });
 
 test("preserves imported payload properties and nested component tree", () => {
