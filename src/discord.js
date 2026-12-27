@@ -27,7 +27,7 @@ export async function discordApi(path, token, options = {}) {
 
 export async function listGuildTextChannels(env) {
   const guildId = String(env?.DISCORD_GUILD_ID || "").trim();
-  if (!/^\\d{15,22}$/.test(guildId)) {
+  if (guildId.length < 15 || guildId.length > 22 || ![...guildId].every(char => char >= "0" && char <= "9")) {
     throw new Error("DISCORD_GUILD_ID belum dikonfigurasi dengan Discord Server ID yang valid.");
   }
   const [guild, channels] = await Promise.all([
