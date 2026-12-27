@@ -49,5 +49,17 @@ jobs:
           for (const marker of ["Roblox Open Cloud", "Update Now", "limitedInventoryList"]) {
             if (!html.includes(marker)) throw new Error("Control Panel deployment is missing marker: " + marker);
           }
-          console.log("Worker health and Roblox Limited Inventory Control Panel smoke tests passed.");
+          for (const [asset, markers] of [
+            ["/studio.js", ["Message Studio", "Components V2", "botChatMount", "Pratinjau Discord"]],
+            ["/compact.js", ["compact"]],
+            ["/ui.js", ["studio.js"]]
+          ]) {
+            const assetResponse = await fetch(base + asset, { cache: "no-store" });
+            if (!assetResponse.ok) throw new Error(asset + " failed to load: HTTP " + assetResponse.status);
+            const source = await assetResponse.text();
+            for (const marker of markers) {
+              if (!source.includes(marker)) throw new Error(asset + " is missing marker: " + marker);
+            }
+          }
+          console.log("Worker health, Control Panel HTML, and Message Studio assets smoke tests passed.");
           NODE
