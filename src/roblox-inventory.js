@@ -28,6 +28,11 @@ export function getRobloxCooldown(lastRequestAt = 0, retryAt = 0, now = Date.now
   };
 }
 
+export function resolveSyncedCollection(existingCollection) {
+  const collection = String(existingCollection || "LIVE").trim().toUpperCase();
+  return collection === "HIDDEN" ? "LIVE" : collection;
+}
+
 export function countChangedInventoryItems(existingRows, nextItems) {
   const existingById = new Map((existingRows || []).map(row => [String(row.item_id), row]));
   const nextIds = new Set((nextItems || []).map(item => String(item.item_id)));
@@ -169,7 +174,8 @@ export async function syncRobloxInventory(env, { force = false } = {}) {
         rap: 0,
         value: 0,
         stock: item.stock,
-        thumbnail_url: ""
+        thumbnail_url: "",
+        collection_name: resolveSyncedCollection(old.collection_name)
       };
     });
     const changedCount = countChangedInventoryItems(existing.results || [], payload);
@@ -179,10 +185,10 @@ export async function syncRobloxInventory(env, { force = false } = {}) {
       "SELECT json_extract(j.value,'$.item_id'),json_extract(j.value,'$.name'),COALESCE((SELECT acronym FROM limited_inventory_items WHERE item_id=json_extract(j.value,'$.item_id')),'')," +
       "json_extract(j.value,'$.rap'),json_extract(j.value,'$.value'),json_extract(j.value,'$.stock')," +
       "COALESCE((SELECT price_idr FROM limited_inventory_items WHERE item_id=json_extract(j.value,'$.item_id')),0),json_extract(j.value,'$.thumbnail_url')," +
-      "COALESCE((SELECT collection_name FROM limited_inventory_items WHERE item_id=json_extract(j.value,'$.item_id')),'LIVE'),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP " +
+      "json_extract(j.value,'$.collection_name'),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP " +
       "FROM json_each(?) AS j WHERE true " +
       "ON CONFLICT(item_id) DO UPDATE SET name=excluded.name,rap=CASE WHEN excluded.rap>0 THEN excluded.rap ELSE limited_inventory_items.rap END," +
-      "stock=excluded.stock,thumbnail_url=''," +
+      "stock=excluded.stock,thumbnail_url='',collection_name=excluded.collection_name," +
       "last_seen_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP"
     ).bind(jsonPayload);
     const stale = env.DB.prepare(
