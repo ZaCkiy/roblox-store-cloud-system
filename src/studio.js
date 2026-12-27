@@ -31,6 +31,7 @@ export function normalizeComponentsV2(input) {
       if (count.value > MAX_COMPONENTS) throw new Error("Components V2 maksimal 40 component.");
       if (type === 10) {
         if (typeof node.content !== "string" || !node.content.length) throw new Error("Text Display wajib memiliki content.");
+        node.content = node.content.replace(/\\r?\\n/g, "\\n");
         chars.value += node.content.length;
       }
       const allowedParents = {
