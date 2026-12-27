@@ -7,7 +7,7 @@ const json = (data, status = 200) => Response.json(data, { status });
 const COMPONENTS_V2 = 32768;
 const MAX_COMPONENTS = 40;
 const MAX_TEXT = 4000;
-const table = env => env.DB.prepare("CREATE TABLE IF NOT EXISTS studio_messages(id TEXT PRIMARY KEY,channel_id TEXT,content TEXT,label TEXT,url TEXT,message_id TEXT,next_at INTEGER,repeat_min INTEGER,error TEXT,updated_at INTEGER,destination_type TEXT DEFAULT 'channel',recipient_id TEXT DEFAULT '',payload_json TEXT DEFAULT '')").run();
+const table = env => env.DB.prepare("CREATE TABLE IF NOT EXISTS studio_messages(id TEXT PRIMARY KEY,channel_id TEXT,content TEXT,label TEXT,url TEXT,message_id TEXT,next_at INTEGER,repeat_min INTEGER,error TEXT,updated_at INTEGER,created_at INTEGER DEFAULT 0,destination_type TEXT DEFAULT 'channel',recipient_id TEXT DEFAULT '',payload_json TEXT DEFAULT '')").run();
 const call = (env, path, method, body) => discordApi(path, env.DISCORD_BOT_TOKEN, { method, ...(body && { body: JSON.stringify(body) }) });
 
 export function normalizeComponentsV2(input) {
@@ -134,8 +134,10 @@ const legacyPayload = m => {
   return { content: m.content, allowed_mentions: { parse: [] }, components: m.label && m.url ? [{ type: 1, components: [{ type: 2, style: 5, label: m.label, url: m.url }] }] : [] };
 };
 const save = async (env, m) => {
-  await env.DB.prepare("INSERT OR REPLACE INTO studio_messages(id,channel_id,content,label,url,message_id,next_at,repeat_min,error,updated_at,destination_type,recipient_id,payload_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)")
-    .bind(m.id,m.channel_id,m.content,m.label,m.url,m.message_id,m.next_at,m.repeat_min,m.error,Date.now(),m.destination_type||"channel",m.recipient_id||"",m.payload_json||"").run();
+  const now = Date.now();
+  const createdAt = Number(m.created_at) || now;
+  await env.DB.prepare("INSERT OR REPLACE INTO studio_messages(id,channel_id,content,label,url,message_id,next_at,repeat_min,error,updated_at,created_at,destination_type,recipient_id,payload_json) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    .bind(m.id,m.channel_id,m.content,m.label,m.url,m.message_id,m.next_at,m.repeat_min,m.error,now,createdAt,m.destination_type||"channel",m.recipient_id||"",m.payload_json||"").run();
   await env.DB.prepare("DELETE FROM studio_messages WHERE id NOT IN (SELECT id FROM studio_messages ORDER BY updated_at DESC, id DESC LIMIT 10)").run();
 };
 
@@ -143,9 +145,10 @@ async function ensureSchema(env) {
   await table(env);
   const { results = [] } = await env.DB.prepare("PRAGMA table_info(studio_messages)").all();
   const columns = new Set(results.map(row => row.name));
-  for (const [name, definition] of [["destination_type","TEXT DEFAULT 'channel'"],["recipient_id","TEXT DEFAULT ''"],["payload_json","TEXT DEFAULT ''"]]) {
+  for (const [name, definition] of [["destination_type","TEXT DEFAULT 'channel'"],["recipient_id","TEXT DEFAULT ''"],["payload_json","TEXT DEFAULT ''"],["created_at","INTEGER DEFAULT 0"]]) {
     if (!columns.has(name)) await env.DB.prepare("ALTER TABLE studio_messages ADD COLUMN "+name+" "+definition).run();
   }
+  await env.DB.prepare("UPDATE studio_messages SET created_at=updated_at WHERE created_at IS NULL OR created_at=0").run();
 }
 
 async function channels(env) {
@@ -190,8 +193,11 @@ async function api(request, env, ctx, url) {
     return json({ ok: true, id, url: url.origin + "/media/studio/" + id });
   }
   if (b.action === "delete") {
-    await env.DB.prepare("DELETE FROM studio_messages WHERE id=?").bind(String(b.id)).run();
-    return json({ ok: true });
+    const id = String(b.id || "").trim();
+    if (!id) return json({ error: "ID histori tidak valid." }, 400);
+    const deleted = await env.DB.prepare("DELETE FROM studio_messages WHERE id=?").bind(id).run();
+    if (!deleted.meta?.changes) return json({ error: "Histori sudah tidak ditemukan. Muat ulang daftar pesan." }, 404);
+    return json({ ok: true, deleted: id });
   }
   const requestedId = String(b.id || "").trim();
   const old = requestedId ? await env.DB.prepare("SELECT * FROM studio_messages WHERE id=?").bind(requestedId).first() : null;
@@ -210,6 +216,7 @@ async function api(request, env, ctx, url) {
   const m = {
     id: old?.id || crypto.randomUUID(), channel_id: old?.message_id ? old.channel_id : channelId,
     content: "", label: "", url: "", message_id: old?.message_id || null,
+    created_at: old?.created_at || Date.now(),
     next_at: at, repeat_min: Number(b.repeat_min) || 0, error: null,
     destination_type: destinationType, recipient_id: recipientId, payload_json: JSON.stringify(payload)
   };

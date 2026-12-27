@@ -76,7 +76,7 @@ const renderInlineMarkdown=value=>{
  return html;
 };
 const renderDiscordText=value=>{
- const normalized=String(value??"").replace(/\\r\\n/g,"\n").replace(/\\n/g,"\n").replace(/\r\n?/g,"\n");
+ const normalized=String(value??"").replace(/\\r\\n/g,"\n").replace(/\\n/g,"\n").replace(/\r\n?/g,"\n").replace(/<#(\d{15,22})>/g,(_,id)=>{const channel=channels.find(c=>String(c.id)===id);return channel?"#"+channel.name:"#channel-"+id.slice(-4)});
  const lines=normalized.split("\n"),out=[];
  let listType=null,listItems=[];
  const flushList=()=>{if(!listType)return;out.push("<"+listType+">"+listItems.map(item=>"<li>"+renderInlineMarkdown(item)+"</li>").join("")+"</"+listType+">");listType=null;listItems=[]};
@@ -94,6 +94,13 @@ const renderDiscordText=value=>{
  flushList();
  return out.join("");
 };
+const renderButton=n=>{
+ const style=Number(n.style||1),styleName=({1:"primary",2:"secondary",3:"success",4:"danger",5:"link",6:"premium"})[style]||"secondary";
+ const emoji=n.emoji?(n.emoji.id?'<img class="v2-button-emoji" src="https://cdn.discordapp.com/emojis/'+esc(n.emoji.id)+'.'+(n.emoji.animated?'gif':'png')+'?size=32" alt="">':esc(n.emoji.name||"")):"";
+ const label=renderInlineMarkdown(n.label||"Button");
+ if(style===5&&n.url)return '<a class="v2-button style-'+styleName+'" href="'+esc(n.url)+'" target="_blank" rel="noopener noreferrer">'+emoji+label+'<svg class="v2-button-external" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 3h8v8M13 3 6 10M11 9v4H3V5h4"/></svg></a>';
+ return '<button type="button" class="v2-button style-'+styleName+'" disabled aria-disabled="true">'+emoji+label+'</button>';
+};
 const renderNode=n=>{
  if(!n||typeof n!=="object")return "";
  const children=Array.isArray(n.components)?n.components.map(renderNode).join(""):"";
@@ -103,7 +110,7 @@ const renderNode=n=>{
   case 14:return '<hr class="v2-separator">';
   case 9:return '<div class="v2-section">'+children+(n.accessory?renderNode(n.accessory):"")+'</div>';
   case 1:return '<div class="v2-actions">'+children+'</div>';
-  case 2:return '<button class="v2-button" disabled>'+esc(n.label||"Button")+'</button>';
+  case 2:return renderButton(n);
   case 11:return '<div class="v2-thumbnail size-'+Number(n.size||0)+'">'+(n.media?.url?'<img src="'+esc(n.media.url)+'" alt="'+esc(n.description||"")+'">':'Thumbnail')+'</div>';
   case 12:return '<div class="v2-gallery">'+(n.items||[]).map(i=>'<figure class="v2-gallery-item '+(i.spoiler?'is-spoiler':'')+'">'+(i.media?.url?'<img loading="lazy" src="'+esc(i.media.url)+'" alt="'+esc(i.description||"Media Gallery item")+'">':'<div class="v2-gallery-empty">Image belum ditambahkan</div>')+(i.spoiler?'<span class="v2-gallery-spoiler">SPOILER</span>':'')+'</figure>').join("")+'</div>';
   case 13:return '<div class="v2-file">▧ '+esc(n.file?.url||"Attachment")+'</div>';
@@ -232,14 +239,31 @@ const renderStructure=()=>{
  const host=$("v2Structure");if(!host)return;
  let p;try{p=parsePayload($("v2Json").value)}catch{host.innerHTML='<p class="muted">JSON belum valid. Perbaiki atau import ulang.</p>';return}
  const render=(nodes,path=[])=>nodes.map((n,i)=>{
-  const at=[...path,i],pathKey=at.join("."),active=JSON.stringify(at)===JSON.stringify(selectedPath),label=n.content||n.label||n.placeholder||n.name||componentName(n),types=childTypesFor(n);
-  const addControl=types.length?'<div class="v2-tree-add"><select aria-label="Jenis child untuk '+esc(componentName(n))+'" data-add-type="'+pathKey+'">'+types.map(t=>'<option value="'+t+'">'+({item:"Collapsible Item",group:"Overflow Group",text:"Text Display",section:"Section",separator:"Separator",gallery:"Media Gallery",actionRow:"Action Row",file:"File",collapsible:"Collapsible",button:"Button",overflow:"Overflow Menu",stringSelect:"String Select",userSelect:"User Select",roleSelect:"Role Select",mentionableSelect:"Mentionable Select",channelSelect:"Channel Select",menuAction:"Menu Action Item"}[t]||t)+'</option>').join("")+'</select><button type="button" data-add="'+pathKey+'" aria-label="Tambah child ke '+esc(componentName(n))+'">+ Tambah</button></div>':'';
-  return '<div class="v2-tree-node '+(active?'selected':'')+'" style="--depth:'+path.length+'"><button type="button" class="v2-tree-select" data-select="'+pathKey+'" aria-pressed="'+(active?'true':'false')+'"><span class="v2-tree-type">'+esc(componentName(n))+'</span><span class="v2-tree-label">'+esc(String(label).slice(0,90))+'</span></button><div class="v2-tree-actions"><button type="button" class="v2-icon-action v2-move-up" data-up="'+pathKey+'" title="Pindahkan ke atas" aria-label="Pindahkan '+esc(componentName(n))+' ke atas" '+(i===0?'disabled':'')+'><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 6-6 6 6"/></svg></button><button type="button" class="v2-icon-action v2-move-down" data-down="'+pathKey+'" title="Pindahkan ke bawah" aria-label="Pindahkan '+esc(componentName(n))+' ke bawah" '+(i===nodes.length-1?'disabled':'')+'><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 10 6 6 6-6"/></svg></button><button type="button" class="v2-icon-action v2-remove" data-remove="'+pathKey+'" title="Hapus komponen" aria-label="Hapus '+esc(componentName(n))+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5"/></svg></button></div>'+addControl+'</div>'+(childList(n)?render(childList(n),at):'');
- }).join("");
- host.innerHTML=render(p.components)||'<p class="muted">Belum ada komponen. Tambahkan komponen atau import JSON.</p>';
- renderProperties();
+   const at=[...path,i],pathKey=at.join("."),active=JSON.stringify(at)===JSON.stringify(selectedPath),label=n.content||n.label||n.placeholder||n.name||componentName(n),types=childTypesFor(n),children=childList(n),hasChildren=Array.isArray(children)&&children.length>0;
+   const relation=path.length?"CHILD":"ROOT";
+   const addControl=types.length?'<div class="v2-tree-add"><select aria-label="Jenis child untuk '+esc(componentName(n))+'" data-add-type="'+pathKey+'">'+types.map(t=>'<option value="'+t+'">'+({item:"Collapsible Item",group:"Overflow Group",text:"Text Display",section:"Section",separator:"Separator",gallery:"Media Gallery",actionRow:"Action Row",file:"File",collapsible:"Collapsible",button:"Button",overflow:"Overflow Menu",stringSelect:"String Select",userSelect:"User Select",roleSelect:"Role Select",mentionableSelect:"Mentionable Select",channelSelect:"Channel Select",menuAction:"Menu Action Item"}[t]||t)+'</option>').join("")+'</select><button type="button" data-add="'+pathKey+'" aria-label="Tambah child ke '+esc(componentName(n))+'">+ Tambah child</button></div>':'';
+   const row='<div class="v2-tree-node '+(active?'selected':'')+'" style="--depth:'+path.length+'"><span class="v2-tree-relation">'+relation+'</span><button type="button" class="v2-tree-select" data-select="'+pathKey+'" aria-pressed="'+(active?'true':'false')+'"><span class="v2-tree-type">'+esc(componentName(n))+(hasChildren?' · Parent':'')+'</span><span class="v2-tree-label">'+esc(String(label).slice(0,90))+'</span></button><div class="v2-tree-actions"><button type="button" class="v2-icon-action v2-move-up" data-up="'+pathKey+'" title="Pindahkan ke atas" aria-label="Pindahkan '+esc(componentName(n))+' ke atas" '+(i===0?'disabled':'')+'><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 6-6 6 6"/></svg></button><button type="button" class="v2-icon-action v2-move-down" data-down="'+pathKey+'" title="Pindahkan ke bawah" aria-label="Pindahkan '+esc(componentName(n))+' ke bawah" '+(i===nodes.length-1?'disabled':'')+'><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 10 6 6 6-6"/></svg></button><button type="button" class="v2-icon-action v2-remove" data-remove="'+pathKey+'" title="Hapus komponen" aria-label="Hapus '+esc(componentName(n))+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5"/></svg></button></div>'+addControl+'</div>';
+   return '<div class="v2-tree-branch">'+row+(hasChildren?'<div class="v2-tree-children"><div class="v2-tree-child-caption">Child components · '+children.length+'</div>'+render(children,at)+'</div>':'')+'</div>';
+  }).join("");
+  host.innerHTML=render(p.components)||'<p class="muted">Belum ada komponen. Tambahkan komponen atau import JSON.</p>';
+  renderProperties();
 };
 const api=async body=>{const r=await fetch("/api/studio",body?{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}:undefined);const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request gagal ("+r.status+")");return d};
+const historyText=m=>{
+ if(m.content)return m.content;
+ try{
+  const payload=JSON.parse(m.payload_json||"{}"),parts=[];
+  const walk=nodes=>(nodes||[]).forEach(node=>{
+   if(Number(node?.type)===10&&node.content)parts.push(String(node.content));
+   if(Array.isArray(node?.components))walk(node.components);
+   if(Array.isArray(node?.items))node.items.forEach(item=>walk(item.components));
+   if(Array.isArray(node?.groups))node.groups.forEach(group=>walk(group.components));
+   if(node?.accessory)walk([node.accessory]);
+  });
+  walk(payload.components);
+  return parts.join(" · ").slice(0,240)||"Components V2 message";
+ }catch{return "Components V2 message"}
+};
 const refresh=async()=>{
  const d=await api();messages=d.messages||[];channels=d.channels||[];
  const keep=$("sCh").value;
@@ -248,9 +272,17 @@ const refresh=async()=>{
   $("sCh").innerHTML='<option value="">Pilih channel Discord</option>'+channels.map(c=>'<option value="'+esc(c.id)+'">'+esc((c.guildName?c.guildName+" · ":"")+"#"+c.name)+'</option>').join("");
   $("sCh").value=channels.some(c=>String(c.id)===String(keep))?keep:"";
  }
- $("sList").innerHTML=messages.map(m=>'<article class="studio-history-item"><div><b>'+esc(m.destination_type==="user"?"DM User":"# Channel")+'</b><div class="muted">'+esc(m.content||"Components V2 message")+'</div><small class="muted">'+(m.error?"Gagal: "+esc(m.error):m.next_at?"Terjadwal "+new Date(m.next_at).toLocaleString("id-ID"):m.message_id?"Terkirim":"Draft")+'</small></div><div class="row"><button class="secondary" data-edit="'+esc(m.id)+'">Edit</button><button class="danger" data-del="'+esc(m.id)+'">Hapus</button></div></article>').join("")||'<p class="muted">Belum ada pesan.</p>';
+  const dateLabel=value=>value?new Intl.DateTimeFormat("id-ID",{dateStyle:"medium",timeStyle:"short",timeZone:"Asia/Jakarta"}).format(new Date(Number(value))):"Tanggal tidak tersedia";
+  const historyChannel=m=>{const found=channels.find(c=>String(c.id)===String(m.channel_id));return found?"#"+found.name:m.channel_id?"#channel-"+String(m.channel_id).slice(-4):"Channel belum dipilih"};
+  $("sList").innerHTML=messages.map(m=>{
+   const created=Number(m.created_at||m.updated_at),updated=Number(m.updated_at),isUpdated=updated>created;
+   const destination=m.destination_type==="user"?"DM · "+(m.recipient_id?"User "+String(m.recipient_id).slice(-4):"Penerima"):historyChannel(m);
+   const status=m.error?'<span class="studio-history-status error">Gagal · '+esc(m.error)+'</span>':m.message_id?'<span class="studio-history-status success">Terkirim</span>':m.next_at?'<span class="studio-history-status scheduled">Terjadwal</span>':'<span class="studio-history-status draft">Draft</span>';
+   return '<article class="studio-history-item" data-history-id="'+esc(m.id)+'"><div class="studio-history-main"><div class="studio-history-heading"><b>'+esc(destination)+'</b>'+status+'</div><div class="studio-history-content">'+esc(historyText(m))+'</div><div class="studio-history-dates"><span>Dibuat · '+esc(dateLabel(created))+'</span>'+(isUpdated?'<span>Diperbarui · '+esc(dateLabel(updated))+'</span>':'')+'</div></div><div class="studio-history-actions"><button type="button" class="secondary" data-edit="'+esc(m.id)+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m4 16.5-.8 4.3 4.3-.8L19 8.5 15.5 5 4 16.5ZM13.8 6.7l3.5 3.5"/></svg><span>Edit</span></button><button type="button" class="danger" data-del="'+esc(m.id)+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5"/></svg><span>Hapus</span></button></div></article>';
+  }).join("")||'<p class="muted">Belum ada pesan.</p>';
+  preview();
 };
-const reset=()=>{editing=null;components=[];selectedPath=[0];$("sDest").disabled=false;$("sCh").disabled=false;$("sRep").disabled=false;$("sAt").disabled=false;$("v2Json").value=JSON.stringify({flags:V2,components:[{type:10,content:"**Pesan baru DC STORE**"}]},null,2);$("sDest").value="channel";$("destinationChannel").classList.remove("hidden");$("destinationUser").classList.add("hidden");$("sCh").disabled=false;$("sAt").value="";$("sRep").value="0";renderStructure();preview()};
+const reset=()=>{editing=null;components=[];selectedPath=[0];$("v2Send").textContent="Kirim pesan";$("sDest").disabled=false;$("sCh").disabled=false;$("sRep").disabled=false;$("sAt").disabled=false;$("v2Json").value=JSON.stringify({flags:V2,components:[{type:10,content:"**Pesan baru DC STORE**"}]},null,2);$("sDest").value="channel";$("destinationChannel").classList.remove("hidden");$("destinationUser").classList.add("hidden");$("sCh").disabled=false;$("sAt").value="";$("sRep").value="0";renderStructure();preview()};
 const send=async()=>{
  let payload;try{payload=parsePayload($("v2Json").value)}catch(e){notice(e.message);return}
  const dest=$("sDest").value,recipient=botChatRecipient;
@@ -258,7 +290,7 @@ const send=async()=>{
  const channel=$("sCh").value;if(dest==="channel"&&!channel){notice("Pilih channel tujuan.");return}
  if(dest==="user"&&$("sAt").value){notice("Penjadwalan DM belum didukung. Kosongkan waktu kirim.");return}
  const at=$("sAt").value?new Date($("sAt").value).getTime():null;
- const target=dest==="user"?(recipient.display_name+" (@"+recipient.username+")"):$("sCh").selectedOptions[0]?.textContent;
+  const target=editing?(dest==="user"?"DM penerima sebelumnya":$("sCh").selectedOptions[0]?.textContent||"channel sebelumnya"):(dest==="user"?(recipient.display_name+" (@"+recipient.username+")"):$("sCh").selectedOptions[0]?.textContent);
  if(!confirm((editing?"Perbarui":"Kirim")+(dest==="user"?" DM ke ":" pesan ke ")+target+"?"))return;
  const b=$("v2Send");b.disabled=true;b.textContent="Mengirim...";
  try{
@@ -337,15 +369,25 @@ $("v2Properties").addEventListener("change",e=>{const key=e.target.dataset.prop;
 
 $("v2Send").onclick=send; $("sNew").onclick=reset;$("sNewBottom").onclick=reset;
 $("sList").addEventListener("click",async e=>{
- const id=e.target.dataset.edit,del=e.target.dataset.del;
+ const editButton=e.target.closest("button[data-edit]"),deleteButton=e.target.closest("button[data-del]");
+ const id=editButton?.dataset.edit,del=deleteButton?.dataset.del;
  try{
-  if(del&&confirm("Hapus pesan dari riwayat? Pesan Discord yang sudah terkirim tidak ikut dihapus.")){await api({action:"delete",id:del});await refresh();return}
+  if(del){
+   if(!confirm("Hapus pesan dari riwayat? Pesan Discord yang sudah terkirim tidak ikut dihapus."))return;
+   deleteButton.disabled=true;
+   try{await api({action:"delete",id:del});notice("Histori berhasil dihapus.");await refresh()}
+   catch(error){deleteButton.disabled=false;throw error}
+   return;
+  }
   if(!id)return;const m=messages.find(x=>x.id===id);if(!m)return;
-  editing=m.id;$("sDest").value=m.destination_type||"channel";$("sDest").dispatchEvent(new Event("change"));
-  if(m.destination_type==="user"){notice("Riwayat DM hanya dapat diperbarui bila penerima dipilih kembali.");window.botChatRecipient=null}
-  else $("sCh").value=m.channel_id;
+  editing=m.id;$("sDest").value=m.destination_type||"channel";$("sDest").dispatchEvent(new Event("change"));$("sDest").disabled=true;
+  if(m.destination_type!=="user"){
+   const channelId=String(m.channel_id||"");
+   if(channelId&&!Array.from($("sCh").options).some(option=>option.value===channelId))$("sCh").add(new Option("#channel-"+channelId.slice(-4)+" · channel sebelumnya",channelId));
+   $("sCh").value=channelId;$("sCh").disabled=true;
+  }else{window.botChatRecipient=null}
   $("sAt").value=m.next_at&&!m.message_id?new Date(m.next_at-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16):"";
-  $("sRep").value=String(m.repeat_min||0);$("sRep").disabled=!!m.message_id;$("sAt").disabled=!!m.message_id;
+  $("sRep").value=String(m.repeat_min||0);$("sRep").disabled=!!m.message_id;$("sAt").disabled=!!m.message_id;$("v2Send").textContent="Update";
   const payload=m.payload_json?parsePayload(JSON.parse(m.payload_json)):{flags:V2,components:[{type:10,content:m.content||""}]};
   $("v2Json").value=JSON.stringify(payload,null,2);
   selectedPath=payload.components.length?[0]:[];

@@ -180,3 +180,47 @@ button[aria-busy=true]{cursor:progress;pointer-events:none}button[aria-busy=true
 #panel-studio .v2-gallery-thumb{display:block;width:min(100%,220px);max-height:180px;aspect-ratio:1.4;object-fit:cover;border-radius:9px;border:1px solid var(--line)}
 #panel-studio .v2-gallery-edit-item .check{display:flex;align-items:center;gap:8px}
 @media(max-width:560px){#panel-studio .v2-gallery-edit-item{padding:10px}#panel-studio .v2-gallery-edit-top{align-items:flex-start}}
+
+/* Message Studio history and component hierarchy */
+#panel-studio .studio-history-item{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:14px;padding:14px 0}
+#panel-studio .studio-history-main{min-width:0;display:grid;gap:6px}
+#panel-studio .studio-history-heading{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+#panel-studio .studio-history-content{color:var(--muted);font-size:13px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+#panel-studio .studio-history-dates{display:flex;flex-wrap:wrap;gap:6px 14px;color:var(--muted);font-size:11px;font-variant-numeric:tabular-nums}
+#panel-studio .studio-history-status{font-size:10px;font-weight:700;padding:3px 7px;border-radius:999px;background:var(--high)}
+#panel-studio .studio-history-status.success{color:#8fe0b4}
+#panel-studio .studio-history-status.error{color:#ff9aab}
+#panel-studio .studio-history-status.scheduled{color:#e9c879}
+#panel-studio .studio-history-actions{display:flex;align-items:center;gap:7px}
+#panel-studio .studio-history-actions button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:8px 11px}
+#panel-studio .studio-history-actions svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#panel-studio .v2-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:8px 13px;border:1px solid transparent;border-radius:7px;font:inherit;font-size:13px;font-weight:600;line-height:1.2;text-decoration:none;white-space:normal}
+#panel-studio .v2-button.style-primary{background:#5865f2;color:#fff}
+#panel-studio .v2-button.style-secondary{background:#4e5058;color:#fff}
+#panel-studio .v2-button.style-success{background:#248046;color:#fff}
+#panel-studio .v2-button.style-danger{background:#da373c;color:#fff}
+#panel-studio .v2-button.style-link{background:#4e5058;color:#fff}
+#panel-studio .v2-button.style-premium{background:#b36be5;color:#fff}
+#panel-studio .v2-button:disabled{opacity:1;cursor:default}
+#panel-studio .v2-button-emoji{width:17px;height:17px;object-fit:contain}
+#panel-studio .v2-button-external{width:13px;height:13px;fill:none;stroke:currentColor;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round;opacity:.8}
+#panel-studio .v2-tree-branch{min-width:0}
+#panel-studio .v2-tree-children{margin:4px 0 7px 22px;padding:7px 0 2px 12px;border-left:2px solid #46536a;display:grid;gap:5px}
+#panel-studio .v2-tree-child-caption{font-size:10px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#aab8d0;padding:0 0 3px}
+#panel-studio .v2-tree-node{position:relative;gap:7px}
+#panel-studio .v2-tree-relation{flex:none;min-width:38px;text-align:center;padding:3px 5px;border-radius:5px;background:#26354a;color:#b9c8df;font-size:9px;font-weight:800;letter-spacing:.04em}
+#panel-studio .v2-tree-node.selected .v2-tree-relation{background:var(--accent);color:#fff}
+#panel-studio .v2-tree-actions{gap:4px}
+#panel-studio .v2-tree-actions .v2-icon-action{display:grid;place-items:center;width:36px;height:36px;min-width:36px;padding:0;border:1px solid #44516a;border-radius:8px;background:#26354a;color:#e5ebf5;transition:background .15s,border-color .15s,color .15s}
+#panel-studio .v2-tree-actions .v2-icon-action:hover:not(:disabled){background:#354966;border-color:#8296b5;color:#fff}
+#panel-studio .v2-tree-actions .v2-icon-action:disabled{opacity:.32;cursor:not-allowed}
+#panel-studio .v2-tree-actions .v2-icon-action svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#panel-studio .v2-tree-actions .v2-remove{color:#ff8f9a;border-color:#81424c;background:#39242c}
+#panel-studio .v2-tree-actions .v2-remove:hover{background:#5a2934;border-color:#e06a7a}
+@media(max-width:560px){
+ #panel-studio .studio-history-item{grid-template-columns:1fr;gap:10px}
+ #panel-studio .studio-history-actions{width:100%}
+ #panel-studio .studio-history-actions button{flex:1;min-height:44px}
+ #panel-studio .v2-tree-children{margin-left:10px;padding-left:8px}
+ #panel-studio .v2-tree-actions .v2-icon-action{width:40px;height:40px;min-width:40px}
+}
