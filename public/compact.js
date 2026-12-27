@@ -28,5 +28,6 @@ const paint=()=>document.querySelectorAll("button:not(.tab)").forEach(b=>{
  b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+P[m[0]]+'"/></svg>'+(m[1]?"<span>"+m[1]+"</span>":"");
 });
 document.body.append(Object.assign(document.createElement("script"),{src:"/studio-plus.js"}));
+document.body.append(Object.assign(document.createElement("script"),{src:"/ux.js"}));
 new MutationObserver(paint).observe(document.body,{childList:true,subtree:true});paint();
 })();
