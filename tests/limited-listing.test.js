@@ -183,6 +183,35 @@ test("saving a Roblox inventory item changes price only and never reclassifies L
   assert.match(components[2].components[2].content, /Belum ada item/);
 });
 
+test("hiding a LIVE item marks it HIDDEN and verifies the persisted state", async () => {
+  const row={item_id:"303",name:"Hidden Limited",collection_name:"LIVE"};
+  const writes=[];
+  const db={
+    prepare(sql){
+      let args=[];
+      const statement={
+        bind(...values){args=values;return statement;},
+        async first(){
+          if(sql.includes("SELECT item_id,name,collection_name")) return {...row};
+          return null;
+        },
+        async run(){
+          writes.push({sql,args});
+          assert.match(sql,/SET collection_name='HIDDEN'/);
+          row.collection_name="HIDDEN";
+          return {meta:{changes:1}};
+        }
+      };
+      return statement;
+    }
+  };
+  const {hideLimitedItem}=await import("../src/rolimons.js");
+  const result=await hideLimitedItem({DB:db},{item_id:"303"});
+  assert.deepEqual(result,{ok:true,item_id:"303",name:"Hidden Limited",collection_name:"HIDDEN"});
+  assert.equal(row.collection_name,"HIDDEN");
+  assert.equal(writes.length,1);
+});
+
 test("manual products are merged into OTHER while LIVE inventory values remain unchanged", () => {
   const liveInventory = [
     { item_id: "live-1", name: "Roblox Live Item", stock: 4, price_idr: 15000, collection_name: "LIVE" }
