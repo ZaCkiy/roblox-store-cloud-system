@@ -32,7 +32,8 @@ function cookieValue(request, name) {
 async function adminAuth(request, env) {
   const session = await verifySessionCookie(cookieValue(request, "rscs_session"), env.ADMIN_SESSION_SECRET);
   if (!session || !["owner", "admin", "staff"].includes(session.role)) return null;
-  if (session.auth_method !== "discord" || !/^\\d{15,22}$/.test(String(session.discord_id || ""))) return session;
+  const discordIdValid = String(session.discord_id || "").length >= 15 && String(session.discord_id || "").length <= 22 && [...String(session.discord_id || "")].every(char => char >= "0" && char <= "9");
+  if (session.auth_method !== "discord" || !discordIdValid) return session;
 
   const discordId = String(session.discord_id);
   const owner = await env.DB.prepare("SELECT value FROM settings WHERE key='owner_discord_id'").first();
