@@ -19,6 +19,7 @@ crons = ["*/5 * * * *", "0 17 * * 1"]
 [vars]
 APP_ENV = "production"
 STORE_CURRENCY = "IDR"
+DISCORD_GUILD_ID = "1584584332683644940"
 
 [observability]
 enabled = true
