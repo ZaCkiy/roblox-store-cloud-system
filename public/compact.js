@@ -12,6 +12,7 @@ body{background:var(--bg)!important;font-size:14px}
 .inventory-info,.inventory-edit{display:flex;flex-direction:column;gap:6px;min-width:0;height:100%}
 .inventory-item input{width:100%;min-width:0;padding:8px 10px!important}.inventory-item .label{margin:0}.manual-collection-fixed{font-size:10px;padding:4px 6px!important}
 button{min-height:38px!important;padding:8px 14px!important;font-size:13px}
+button svg,button.ic span{pointer-events:none}
 button.ic{display:inline-flex;align-items:center;justify-content:center;gap:6px}
 button.ic svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 .tabs{gap:6px}.tab{border-radius:999px!important}
@@ -26,5 +27,6 @@ const paint=()=>document.querySelectorAll("button:not(.tab)").forEach(b=>{
  b.title=text;b.setAttribute("aria-label",text);b.classList.add("ic");
  b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+P[m[0]]+'"/></svg>'+(m[1]?"<span>"+m[1]+"</span>":"");
 });
+document.body.append(Object.assign(document.createElement("script"),{src:"/studio-plus.js"}));
 new MutationObserver(paint).observe(document.body,{childList:true,subtree:true});paint();
 })();

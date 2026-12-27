@@ -1,5 +1,5 @@
 name = "roblox-store-cloud-system"
-main = "src/studio.js"
+main = "src/entry.js"
 compatibility_date = "2026-12-24"
 
 [assets]
