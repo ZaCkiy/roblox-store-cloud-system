@@ -76,7 +76,7 @@ const renderInlineMarkdown=value=>{
  return html;
 };
 const renderDiscordText=value=>{
- const normalized=String(value??"").replace(/\\r\\n/g,"\n").replace(/\\n/g,"\n").replace(/\r\n?/g,"\n");
+ const normalized=String(value??"").replace(/\\r\\n/g,"\n").replace(/\\n/g,"\n").replace(/\r\n?/g,"\n").replace(/<#(\d{15,22})>/g,(_,id)=>{const channel=channels.find(c=>String(c.id)===id);return channel?"#"+channel.name:"#channel-"+id.slice(-4)});
  const lines=normalized.split("\n"),out=[];
  let listType=null,listItems=[];
  const flushList=()=>{if(!listType)return;out.push("<"+listType+">"+listItems.map(item=>"<li>"+renderInlineMarkdown(item)+"</li>").join("")+"</"+listType+">");listType=null;listItems=[]};
@@ -94,6 +94,13 @@ const renderDiscordText=value=>{
  flushList();
  return out.join("");
 };
+const renderButton=n=>{
+ const style=Number(n.style||1),styleName=({1:"primary",2:"secondary",3:"success",4:"danger",5:"link",6:"premium"})[style]||"secondary";
+ const emoji=n.emoji?(n.emoji.id?'<img class="v2-button-emoji" src="https://cdn.discordapp.com/emojis/'+esc(n.emoji.id)+'.'+(n.emoji.animated?'gif':'png')+'?size=32" alt="">':esc(n.emoji.name||"")):"";
+ const label=renderInlineMarkdown(n.label||"Button");
+ if(style===5&&n.url)return '<a class="v2-button style-'+styleName+'" href="'+esc(n.url)+'" target="_blank" rel="noopener noreferrer">'+emoji+label+'<span class="v2-button-external" aria-hidden="true">↗</span></a>';
+ return '<button type="button" class="v2-button style-'+styleName+'" disabled aria-disabled="true">'+emoji+label+'</button>';
+};
 const renderNode=n=>{
  if(!n||typeof n!=="object")return "";
  const children=Array.isArray(n.components)?n.components.map(renderNode).join(""):"";
@@ -103,7 +110,7 @@ const renderNode=n=>{
   case 14:return '<hr class="v2-separator">';
   case 9:return '<div class="v2-section">'+children+(n.accessory?renderNode(n.accessory):"")+'</div>';
   case 1:return '<div class="v2-actions">'+children+'</div>';
-  case 2:return '<button class="v2-button" disabled>'+esc(n.label||"Button")+'</button>';
+  case 2:return renderButton(n);
   case 11:return '<div class="v2-thumbnail size-'+Number(n.size||0)+'">'+(n.media?.url?'<img src="'+esc(n.media.url)+'" alt="'+esc(n.description||"")+'">':'Thumbnail')+'</div>';
   case 12:return '<div class="v2-gallery">'+(n.items||[]).map(i=>'<figure class="v2-gallery-item '+(i.spoiler?'is-spoiler':'')+'">'+(i.media?.url?'<img loading="lazy" src="'+esc(i.media.url)+'" alt="'+esc(i.description||"Media Gallery item")+'">':'<div class="v2-gallery-empty">Image belum ditambahkan</div>')+(i.spoiler?'<span class="v2-gallery-spoiler">SPOILER</span>':'')+'</figure>').join("")+'</div>';
   case 13:return '<div class="v2-file">▧ '+esc(n.file?.url||"Attachment")+'</div>';
@@ -232,12 +239,14 @@ const renderStructure=()=>{
  const host=$("v2Structure");if(!host)return;
  let p;try{p=parsePayload($("v2Json").value)}catch{host.innerHTML='<p class="muted">JSON belum valid. Perbaiki atau import ulang.</p>';return}
  const render=(nodes,path=[])=>nodes.map((n,i)=>{
-  const at=[...path,i],pathKey=at.join("."),active=JSON.stringify(at)===JSON.stringify(selectedPath),label=n.content||n.label||n.placeholder||n.name||componentName(n),types=childTypesFor(n);
-  const addControl=types.length?'<div class="v2-tree-add"><select aria-label="Jenis child untuk '+esc(componentName(n))+'" data-add-type="'+pathKey+'">'+types.map(t=>'<option value="'+t+'">'+({item:"Collapsible Item",group:"Overflow Group",text:"Text Display",section:"Section",separator:"Separator",gallery:"Media Gallery",actionRow:"Action Row",file:"File",collapsible:"Collapsible",button:"Button",overflow:"Overflow Menu",stringSelect:"String Select",userSelect:"User Select",roleSelect:"Role Select",mentionableSelect:"Mentionable Select",channelSelect:"Channel Select",menuAction:"Menu Action Item"}[t]||t)+'</option>').join("")+'</select><button type="button" data-add="'+pathKey+'" aria-label="Tambah child ke '+esc(componentName(n))+'">+ Tambah</button></div>':'';
-  return '<div class="v2-tree-node '+(active?'selected':'')+'" style="--depth:'+path.length+'"><button type="button" class="v2-tree-select" data-select="'+pathKey+'" aria-pressed="'+(active?'true':'false')+'"><span class="v2-tree-type">'+esc(componentName(n))+'</span><span class="v2-tree-label">'+esc(String(label).slice(0,90))+'</span></button><div class="v2-tree-actions"><button type="button" class="v2-icon-action v2-move-up" data-up="'+pathKey+'" title="Pindahkan ke atas" aria-label="Pindahkan '+esc(componentName(n))+' ke atas" '+(i===0?'disabled':'')+'><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 6-6 6 6"/></svg></button><button type="button" class="v2-icon-action v2-move-down" data-down="'+pathKey+'" title="Pindahkan ke bawah" aria-label="Pindahkan '+esc(componentName(n))+' ke bawah" '+(i===nodes.length-1?'disabled':'')+'><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 10 6 6 6-6"/></svg></button><button type="button" class="v2-icon-action v2-remove" data-remove="'+pathKey+'" title="Hapus komponen" aria-label="Hapus '+esc(componentName(n))+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5"/></svg></button></div>'+addControl+'</div>'+(childList(n)?render(childList(n),at):'');
- }).join("");
- host.innerHTML=render(p.components)||'<p class="muted">Belum ada komponen. Tambahkan komponen atau import JSON.</p>';
- renderProperties();
+   const at=[...path,i],pathKey=at.join("."),active=JSON.stringify(at)===JSON.stringify(selectedPath),label=n.content||n.label||n.placeholder||n.name||componentName(n),types=childTypesFor(n),children=childList(n),hasChildren=Array.isArray(children)&&children.length>0;
+   const relation=path.length?"CHILD":"ROOT";
+   const addControl=types.length?'<div class="v2-tree-add"><select aria-label="Jenis child untuk '+esc(componentName(n))+'" data-add-type="'+pathKey+'">'+types.map(t=>'<option value="'+t+'">'+({item:"Collapsible Item",group:"Overflow Group",text:"Text Display",section:"Section",separator:"Separator",gallery:"Media Gallery",actionRow:"Action Row",file:"File",collapsible:"Collapsible",button:"Button",overflow:"Overflow Menu",stringSelect:"String Select",userSelect:"User Select",roleSelect:"Role Select",mentionableSelect:"Mentionable Select",channelSelect:"Channel Select",menuAction:"Menu Action Item"}[t]||t)+'</option>').join("")+'</select><button type="button" data-add="'+pathKey+'" aria-label="Tambah child ke '+esc(componentName(n))+'">+ Tambah child</button></div>':'';
+   const row='<div class="v2-tree-node '+(active?'selected':'')+'" style="--depth:'+path.length+'"><span class="v2-tree-relation">'+relation+'</span><button type="button" class="v2-tree-select" data-select="'+pathKey+'" aria-pressed="'+(active?'true':'false')+'"><span class="v2-tree-type">'+esc(componentName(n))+(hasChildren?' · Parent':'')+'</span><span class="v2-tree-label">'+esc(String(label).slice(0,90))+'</span></button><div class="v2-tree-actions"><button type="button" class="v2-icon-action v2-move-up" data-up="'+pathKey+'" title="Pindahkan ke atas" aria-label="Pindahkan '+esc(componentName(n))+' ke atas" '+(i===0?'disabled':'')+'><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 6-6 6 6"/></svg></button><button type="button" class="v2-icon-action v2-move-down" data-down="'+pathKey+'" title="Pindahkan ke bawah" aria-label="Pindahkan '+esc(componentName(n))+' ke bawah" '+(i===nodes.length-1?'disabled':'')+'><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 10 6 6 6-6"/></svg></button><button type="button" class="v2-icon-action v2-remove" data-remove="'+pathKey+'" title="Hapus komponen" aria-label="Hapus '+esc(componentName(n))+'"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V4h6v3m-8 0 1 13h8l1-13M10 11v5m4-5v5"/></svg></button></div>'+addControl+'</div>';
+   return '<div class="v2-tree-branch">'+row+(hasChildren?'<div class="v2-tree-children"><div class="v2-tree-child-caption">Child components · '+children.length+'</div>'+render(children,at)+'</div>':'')+'</div>';
+  }).join("");
+  host.innerHTML=render(p.components)||'<p class="muted">Belum ada komponen. Tambahkan komponen atau import JSON.</p>';
+  renderProperties();
 };
 const api=async body=>{const r=await fetch("/api/studio",body?{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}:undefined);const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request gagal ("+r.status+")");return d};
 const refresh=async()=>{
