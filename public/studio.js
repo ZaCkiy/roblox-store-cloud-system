@@ -6,7 +6,13 @@ const V2=32768;
 let messages=[],editing=null,channels=[],components=[];
 const notice=t=>{const n=$("notice");if(n)n.textContent=t};
 const parsePayload=raw=>{
- let p=JSON.parse(raw);
+ let p=raw;
+ if(typeof p==="string"){
+  let source=p.trim().replace(/^\x60{3}(?:json)?\s*/i,"").replace(/\s*\x60{3}$/,"");
+  p=JSON.parse(source);
+ }
+ if(p&&typeof p==="object"&&!Array.isArray(p)&&p.message&&typeof p.message==="object"&&!p.components)p=p.message;
+ if(p&&typeof p==="object"&&!Array.isArray(p)&&p.payload&&typeof p.payload==="object"&&!p.components)p=p.payload;
  if(Array.isArray(p))p={flags:V2,components:p};
  if(!p||typeof p!=="object"||!Array.isArray(p.components)||!p.components.length)throw Error("JSON harus berisi array components.");
  if(p.content!=null||p.embeds!=null)throw Error("Components V2 tidak dapat dicampur dengan content atau embeds legacy.");
@@ -42,7 +48,26 @@ const preview=()=>{
  $("v2Preview").innerHTML=payload.components.map(renderNode).join("");
  $("v2Send").textContent=editing?"Perbarui pesan Discord":"Kirim pesan";
 };
-const setPayload=p=>{$("v2Json").value=JSON.stringify(parsePayload(p),null,2);preview()};
+const setPayload=p=>{$("v2Json").value=JSON.stringify(parsePayload(p),null,2);renderStructure();preview()};
+let selectedPath=[];
+const nodeAt=path=>path.reduce((a,i)=>a?.[i],parsePayload($("v2Json").value).components);
+const updateTree=fn=>{const p=parsePayload($("v2Json").value);fn(p);$("v2Json").value=JSON.stringify(p,null,2);renderStructure();preview()};
+const componentName=n=>({1:"Action Row",2:"Button",9:"Section",10:"Text Display",11:"Thumbnail",12:"Media Gallery",13:"File",14:"Separator",17:"Container",24:"Collapsible",25:"Overflow Menu",26:"Menu Action"}[n.type]||"Component "+n.type);
+const renderStructure=()=>{
+ const host=$("v2Structure");if(!host)return;
+ let p;try{p=parsePayload($("v2Json").value)}catch{host.innerHTML='<p class="muted">JSON belum valid. Perbaiki atau import ulang.</p>';return}
+ const render=(nodes,path=[])=>nodes.map((n,i)=>{const at=[...path,i],active=JSON.stringify(at)===JSON.stringify(selectedPath),label=n.content||n.label||n.placeholder||n.name||componentName(n);return '<div class="v2-tree-node '+(active?'selected':'')+'" style="--depth:'+path.length+'"><button type="button" class="v2-tree-select" data-select="'+at.join('.')+'"><span class="v2-tree-type">'+esc(componentName(n))+'</span><span class="v2-tree-label">'+esc(String(label).slice(0,90))+'</span></button><div class="v2-tree-actions"><button type="button" data-up="'+at.join('.')+'" '+(i===0?'disabled':'')+'>↑</button><button type="button" data-down="'+at.join('.')+'" '+(i===nodes.length-1?'disabled':'')+'>↓</button><button type="button" data-remove="'+at.join('.')+'">×</button></div></div>'+(Array.isArray(n.components)?render(n.components,at):Array.isArray(n.items)&&n.type!==12?render(n.items,at):'')}).join("");
+ host.innerHTML=render(p.components)||'<p class="muted">Belum ada komponen. Tambahkan komponen atau import JSON.</p>';
+ renderProperties();
+};
+const renderProperties=()=>{
+ const host=$("v2Properties");if(!host)return;
+ let n;try{n=nodeAt(selectedPath)}catch{}
+ if(!n){host.innerHTML='<p class="muted">Pilih komponen pada Message Structure untuk mengedit propertinya.</p>';return}
+ const fields=Object.entries(n).filter(([k,v])=>!["components","items","accessory","media","file","emoji","options","channel_types"].includes(k)&&["string","number","boolean"].includes(typeof v));
+ host.innerHTML='<h4>'+esc(componentName(n))+'</h4>'+fields.map(([k,v])=>'<label class="label">'+esc(k)+'</label><input data-prop="'+esc(k)+'" value="'+esc(String(v))+'" data-kind="'+typeof v+'">').join("")+'<p class="muted">Properti kompleks seperti media, accessory, dan nested components dapat dipilih dari struktur atau diedit melalui JSON lanjutan.</p>';
+};
+
 const addComponent=type=>{
  let node;
  if(type==="text")node={type:10,content:"Tulis isi pesan di sini."};
@@ -53,7 +78,7 @@ const addComponent=type=>{
  else if(type==="gallery")node={type:12,items:[{media:{url:"https://cdn.discordapp.com/embed/avatars/0.png"},description:"Contoh gambar"}]};
  else if(type==="file")node={type:13,file:{url:"https://example.com/file.png"},name:"file.png"};
  else if(type==="collapsible")node={type:24,items:[{type:10,content:"Konten yang dapat dibuka."}]};
- const p=parsePayload($("v2Json").value||'{"flags":32768,"components":[]}');p.components.push(node);setPayload(p);
+ const p=parsePayload($("v2Json").value||'{"flags":32768,"components":[]}');p.components.push(node);selectedPath=[p.components.length-1];setPayload(p);
 };
 const api=async body=>{const r=await fetch("/api/studio",body?{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(body)}:undefined);const d=await r.json().catch(()=>({}));if(!r.ok)throw Error(d.error||"Request gagal ("+r.status+")");return d};
 const refresh=async()=>{
@@ -63,7 +88,7 @@ const refresh=async()=>{
  if(keep)$("sCh").value=keep;
  $("sList").innerHTML=messages.map(m=>'<article class="studio-history-item"><div><b>'+esc(m.destination_type==="user"?"DM User":"# Channel")+'</b><div class="muted">'+esc(m.content||"Components V2 message")+'</div><small class="muted">'+(m.error?"Gagal: "+esc(m.error):m.next_at?"Terjadwal "+new Date(m.next_at).toLocaleString("id-ID"):m.message_id?"Terkirim":"Draft")+'</small></div><div class="row"><button class="secondary" data-edit="'+esc(m.id)+'">Edit</button><button class="danger" data-del="'+esc(m.id)+'">Hapus</button></div></article>').join("")||'<p class="muted">Belum ada pesan.</p>';
 };
-const reset=()=>{editing=null;components=[];$("v2Json").value=JSON.stringify({flags:V2,components:[{type:10,content:"**Pesan baru DC STORE**"}]},null,2);$("sDest").value="channel";$("destinationChannel").classList.remove("hidden");$("destinationUser").classList.add("hidden");$("sCh").disabled=false;$("sAt").value="";$("sRep").value="0";preview()};
+const reset=()=>{editing=null;components=[];selectedPath=[];$("v2Json").value=JSON.stringify({flags:V2,components:[{type:10,content:"**Pesan baru DC STORE**"}]},null,2);$("sDest").value="channel";$("destinationChannel").classList.remove("hidden");$("destinationUser").classList.add("hidden");$("sCh").disabled=false;$("sAt").value="";$("sRep").value="0";preview()};
 const send=async()=>{
  let payload;try{payload=parsePayload($("v2Json").value)}catch(e){notice(e.message);return}
  const dest=$("sDest").value,recipient=botChatRecipient;
@@ -91,7 +116,7 @@ document.querySelector("#app").insertAdjacentHTML("beforeend",`
    <div class="studio-section-heading"><div><h3>✎ Editor Components V2</h3><p class="muted">Tambahkan komponen atau edit struktur JSON secara langsung.</p></div><button class="secondary" id="toggleImport">Import JSON</button></div>
    <div id="importPanel" class="import-panel hidden"><label class="label" for="importJson">Paste JSON dari BuildCompose atau Discord</label><textarea id="importJson" rows="8" spellcheck="false" placeholder='{"flags":32768,"components":[{"type":10,"content":"Hello"}]}'></textarea><div class="row"><button id="applyImport">Terapkan JSON</button><button class="secondary" id="closeImport">Tutup</button></div></div>
    <label class="label" for="addV2Type">Tambah komponen</label><div class="row"><select id="addV2Type"><option value="text">Text Display</option><option value="container">Container</option><option value="section">Section + Thumbnail</option><option value="separator">Separator</option><option value="button">Action Row + Link Button</option><option value="gallery">Media Gallery</option><option value="file">File</option><option value="collapsible">Collapsible</option></select><button id="addV2">Tambah</button></div>
-   <label class="label" for="v2Json">Struktur JSON, editable</label><textarea id="v2Json" rows="18" spellcheck="false" class="json-editor"></textarea><div id="v2Validation" class="status" aria-live="polite"></div>
+   <h4 class="label">Message Structure · Komponen</h4><div id="v2Structure" class="v2-structure" aria-label="Struktur komponen pesan"></div><div id="v2Properties" class="v2-properties"></div><details class="v2-json-advanced"><summary>Edit JSON lanjutan</summary><label class="label" for="v2Json">Raw Components V2 JSON</label><textarea id="v2Json" rows="14" spellcheck="false" class="json-editor"></textarea></details><div id="v2Validation" class="status" aria-live="polite"></div>
    <div class="grid studio-schedule"><div><label class="label" for="sAt">Waktu kirim</label><input id="sAt" type="datetime-local"></div><div><label class="label" for="sRep">Pengulangan</label><select id="sRep"><option value="0">Tidak</option><option value="60">Setiap jam</option><option value="1440">Setiap hari</option><option value="10080">Setiap minggu</option></select></div></div>
    <div class="row studio-actions"><button id="v2Send">Kirim pesan</button><button class="secondary" id="sNewBottom">Pesan baru</button></div>
   </div>
@@ -102,9 +127,18 @@ if(botCard){$("botChatMount").appendChild(botCard);botCard.classList.add("studio
 $("sDest").addEventListener("change",()=>{const user=$("sDest").value==="user";$("destinationChannel").classList.toggle("hidden",user);$("destinationUser").classList.toggle("hidden",!user)});
 $("toggleImport").onclick=()=>{$("importPanel").classList.toggle("hidden")};
 $("closeImport").onclick=()=>$("importPanel").classList.add("hidden");
-$("applyImport").onclick=()=>{try{setPayload(parsePayload($("importJson").value));$("importPanel").classList.add("hidden");notice("JSON berhasil diimpor ke editor Components V2.")}catch(e){$("v2Validation").textContent=e.message;$("v2Validation").className="status error"}};
+$("applyImport").onclick=()=>{const b=$("applyImport");b.disabled=true;try{const imported=parsePayload($("importJson").value);$("v2Json").value=JSON.stringify(imported,null,2);selectedPath=[];renderStructure();preview();$("importPanel").classList.add("hidden");$("importJson").value="";notice("JSON berhasil diterapkan. Struktur komponen dan pratinjau sudah diperbarui.")}catch(e){$("v2Validation").textContent="Import gagal: "+e.message;$("v2Validation").className="status error";notice("JSON belum diterapkan. Periksa format dan detail error.")}finally{b.disabled=false}};
 $("addV2").onclick=()=>{try{addComponent($("addV2Type").value)}catch(e){notice(e.message)}};
-$("v2Json").addEventListener("input",preview);
+$("v2Json").addEventListener("input",()=>{renderStructure();preview()});
+$("v2Structure").addEventListener("click",e=>{
+ const pick=e.target.closest("[data-select]"),up=e.target.closest("[data-up]"),down=e.target.closest("[data-down]"),remove=e.target.closest("[data-remove]");
+ const path=(pick||up||down||remove)?.dataset; if(!path)return;
+ const key=pick?"select":up?"up":down?"down":"remove";const indices=path[key].split(".").map(Number);
+ if(key==="select"){selectedPath=indices;renderStructure();return}
+ updateTree(p=>{let list=p.components;for(const i of indices.slice(0,-1))list=list[i].components||list[i].items;const i=indices.at(-1);if(key==="remove"){list.splice(i,1);selectedPath=[]}else{const j=i+(key==="up"?-1:1);[list[i],list[j]]=[list[j],list[i]];selectedPath=indices.slice(0,-1).concat(j)}});
+});
+$("v2Properties").addEventListener("change",e=>{const key=e.target.dataset.prop;if(!key)return;updateTree(p=>{let n=p.components;for(const i of selectedPath)n=n[i].components||n[i].items;const kind=e.target.dataset.kind; n[key]=kind==="number"?Number(e.target.value):kind==="boolean"?e.target.value==="true":e.target.value})});
+
 $("v2Send").onclick=send; $("sNew").onclick=reset;$("sNewBottom").onclick=reset;
 $("sList").addEventListener("click",async e=>{
  const id=e.target.dataset.edit,del=e.target.dataset.del;
