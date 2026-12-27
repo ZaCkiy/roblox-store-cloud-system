@@ -184,7 +184,10 @@ test("validates link-style Menu Action Item URLs and action custom IDs", () => {
 });
 
 test("rejects invalid media URLs before Discord API", () => {
-  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 11, media: { url: "upload image keyword" } }] }), /Thumbnail URL.*URL lengkap|Thumbnail URL.*http/i);
+  assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{
+    type: 9, components: [{ type: 10, content: "Image" }],
+    accessory: { type: 11, media: { url: "upload image keyword" } }
+  }] }), /Thumbnail URL.*URL lengkap|Thumbnail URL.*http/i);
   assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 12, items: [{ media: { url: "file:///tmp/image.png" } }] }] }), /Media Gallery URL.*http/i);
   assert.throws(() => normalizeComponentsV2({ flags: 32768, components: [{ type: 13, file: { url: "not a URL" } }] }), /File URL.*URL lengkap|File URL.*http/i);
 });
