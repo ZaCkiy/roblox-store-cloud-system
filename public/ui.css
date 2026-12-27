@@ -194,7 +194,7 @@ button[aria-busy=true]{cursor:progress;pointer-events:none}button[aria-busy=true
 #panel-studio .studio-history-actions{display:flex;align-items:center;gap:7px}
 #panel-studio .studio-history-actions button{display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:40px;padding:8px 11px}
 #panel-studio .studio-history-actions svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
-#panel-studio .v2-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:8px 13px;border:1px solid transparent;border-radius:7px;font:600 13px/1.2 inherit;text-decoration:none;white-space:normal}
+#panel-studio .v2-button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:36px;padding:8px 13px;border:1px solid transparent;border-radius:7px;font:inherit;font-size:13px;font-weight:600;line-height:1.2;text-decoration:none;white-space:normal}
 #panel-studio .v2-button.style-primary{background:#5865f2;color:#fff}
 #panel-studio .v2-button.style-secondary{background:#4e5058;color:#fff}
 #panel-studio .v2-button.style-success{background:#248046;color:#fff}
