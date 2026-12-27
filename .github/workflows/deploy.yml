@@ -55,7 +55,7 @@ jobs:
             ["/account-v2.js", ["account-profile-dropdown", "dcstore:guild-changed"]],
             ["/ui.js", ["studio.js", "DCStoreChannelSelect", "/api/discord/channels"]]
           ]) {
-            const assetResponse = await fetch(base + asset, { cache: "no-store" });
+            const assetResponse = await fetch(base + asset + "?v=20261227-guild-channel-v2", { cache: "no-store" });
             if (!assetResponse.ok) throw new Error(asset + " failed to load: HTTP " + assetResponse.status);
             const source = await assetResponse.text();
             for (const marker of markers) {
