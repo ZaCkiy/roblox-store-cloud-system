@@ -128,7 +128,7 @@ const preview=()=>{
  let payload;try{payload=parsePayload($("v2Json").value);$("v2Validation").textContent="JSON terbaca · Flag 32768 · "+payload.components.length+" komponen tingkat atas";$("v2Validation").className="status good"}
  catch(e){$("v2Validation").textContent=e.message;$("v2Validation").className="status error";$("v2Preview").innerHTML='<div class="muted">Perbaiki JSON untuk melihat preview.</div>';return}
  $("v2Preview").innerHTML=payload.components.map(renderNode).join("");
- $("v2Send").textContent=editing?"Perbarui pesan Discord":"Kirim pesan";
+ $("v2Send").textContent=editing?"Update":"Kirim pesan";
 };
 const setPayload=p=>{$("v2Json").value=JSON.stringify(parsePayload(p),null,2);renderStructure();preview()};
 let selectedPath=[];
@@ -250,18 +250,22 @@ const refresh=async()=>{
  }
  $("sList").innerHTML=messages.map(m=>'<article class="studio-history-item"><div><b>'+esc(m.destination_type==="user"?"DM User":"# Channel")+'</b><div class="muted">'+esc(m.content||"Components V2 message")+'</div><small class="muted">'+(m.error?"Gagal: "+esc(m.error):m.next_at?"Terjadwal "+new Date(m.next_at).toLocaleString("id-ID"):m.message_id?"Terkirim":"Draft")+'</small></div><div class="row"><button class="secondary" data-edit="'+esc(m.id)+'">Edit</button><button class="danger" data-del="'+esc(m.id)+'">Hapus</button></div></article>').join("")||'<p class="muted">Belum ada pesan.</p>';
 };
-const reset=()=>{editing=null;components=[];selectedPath=[0];$("v2Json").value=JSON.stringify({flags:V2,components:[{type:10,content:"**Pesan baru DC STORE**"}]},null,2);$("sDest").value="channel";$("destinationChannel").classList.remove("hidden");$("destinationUser").classList.add("hidden");$("sCh").disabled=false;$("sAt").value="";$("sRep").value="0";renderStructure();preview()};
+const reset=()=>{editing=null;components=[];selectedPath=[0];$("sDest").disabled=false;$("sCh").disabled=false;$("sRep").disabled=false;$("sAt").disabled=false;$("v2Json").value=JSON.stringify({flags:V2,components:[{type:10,content:"**Pesan baru DC STORE**"}]},null,2);$("sDest").value="channel";$("destinationChannel").classList.remove("hidden");$("destinationUser").classList.add("hidden");$("sCh").disabled=false;$("sAt").value="";$("sRep").value="0";renderStructure();preview()};
 const send=async()=>{
  let payload;try{payload=parsePayload($("v2Json").value)}catch(e){notice(e.message);return}
  const dest=$("sDest").value,recipient=botChatRecipient;
- if(dest==="user"&&!recipient){notice("Cari dan pilih penerima Discord terlebih dahulu.");return}
+ if(dest==="user"&&!recipient&&!editing){notice("Cari dan pilih penerima Discord terlebih dahulu.");return}
  const channel=$("sCh").value;if(dest==="channel"&&!channel){notice("Pilih channel tujuan.");return}
  if(dest==="user"&&$("sAt").value){notice("Penjadwalan DM belum didukung. Kosongkan waktu kirim.");return}
  const at=$("sAt").value?new Date($("sAt").value).getTime():null;
  const target=dest==="user"?(recipient.display_name+" (@"+recipient.username+")"):$("sCh").selectedOptions[0]?.textContent;
  if(!confirm((editing?"Perbarui":"Kirim")+(dest==="user"?" DM ke ":" pesan ke ")+target+"?"))return;
  const b=$("v2Send");b.disabled=true;b.textContent="Mengirim...";
- try{await api({id:editing,destination_type:dest,channel_id:channel,recipient_id:dest==="user"?recipient.id:"",payload,next_at:at,repeat_min:Number($("sRep").value)});notice("Pesan Components V2 berhasil dikirim/disimpan.");reset();await refresh()}
+ try{
+   const result=await api({id:editing,destination_type:dest,channel_id:channel,recipient_id:dest==="user"?(recipient?.id||""):"",payload,next_at:at,repeat_min:Number($("sRep").value)});
+   notice(result.action==="updated"?"Pesan Discord berhasil diperbarui di tempat semula. Message ID: "+result.message_id:"Pesan Discord berhasil dikirim. Message ID: "+result.message_id);
+   reset();await refresh()
+  }
  catch(e){notice(e.message)}
  finally{b.disabled=false;preview()}
 };
@@ -341,7 +345,7 @@ $("sList").addEventListener("click",async e=>{
   if(m.destination_type==="user"){notice("Riwayat DM hanya dapat diperbarui bila penerima dipilih kembali.");window.botChatRecipient=null}
   else $("sCh").value=m.channel_id;
   $("sAt").value=m.next_at&&!m.message_id?new Date(m.next_at-new Date().getTimezoneOffset()*60000).toISOString().slice(0,16):"";
-  $("sRep").value=String(m.repeat_min||0);
+  $("sRep").value=String(m.repeat_min||0);$("sRep").disabled=!!m.message_id;$("sAt").disabled=!!m.message_id;
   const payload=m.payload_json?parsePayload(JSON.parse(m.payload_json)):{flags:V2,components:[{type:10,content:m.content||""}]};
   $("v2Json").value=JSON.stringify(payload,null,2);
   selectedPath=payload.components.length?[0]:[];
