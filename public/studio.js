@@ -67,28 +67,28 @@ const parsePayload=raw=>{
 
 const renderInlineMarkdown=value=>{
  let html=esc(String(value??""));
- html=html.replace(/\\x60([^\\x60]+)\\x60/g,"<code>$1</code>");
- html=html.replace(/\\*\\*(.+?)\\*\\*/g,"<strong>$1</strong>");
+ html=html.replace(/\x60([^\x60]+)\x60/g,"<code>$1</code>");
+ html=html.replace(/\*\*(.+?)\*\*/g,"<strong>$1</strong>");
  html=html.replace(/__(.+?)__/g,"<u>$1</u>");
  html=html.replace(/~~(.+?)~~/g,"<s>$1</s>");
- html=html.replace(/\\*(.+?)\\*/g,"<em>$1</em>");
- html=html.replace(/\\|\\|(.+?)\\|\\|/g,"<span class=\"v2-spoiler\">$1</span>");
+ html=html.replace(/\*(.+?)\*/g,"<em>$1</em>");
+ html=html.replace(/\|\|(.+?)\|\|/g,"<span class=\"v2-spoiler\">$1</span>");
  return html;
 };
 const renderDiscordText=value=>{
- const normalized=String(value??"").replace(/\\\\r?\\\\n/g,"\n").replace(/\\r\\n?/g,"\n");
+ const normalized=String(value??"").replace(/\\r?\\n/g,"\n").replace(/\r\n?/g,"\n");
  const lines=normalized.split("\n"),out=[];
  let listType=null,listItems=[];
  const flushList=()=>{if(!listType)return;out.push("<"+listType+">"+listItems.map(item=>"<li>"+renderInlineMarkdown(item)+"</li>").join("")+"</"+listType+">");listType=null;listItems=[]};
  for(const line of lines){
-  const heading=line.match(/^(#{1,3})\\s+(.+)$/);
-  const bullet=line.match(/^\\s*[-*+]\\s+(.+)$/);
-  const numbered=line.match(/^\\s*\\d+[.)]\\s+(.+)$/);
+  const heading=line.match(/^(#{1,3})\s+(.+)$/);
+  const bullet=line.match(/^\s*[-*+]\s+(.+)$/);
+  const numbered=line.match(/^\s*\d+[.)]\s+(.+)$/);
   if(bullet||numbered){const next=bullet?"ul":"ol";if(listType!==next){flushList();listType=next}listItems.push((bullet||numbered)[1]);continue}
   flushList();
   if(!line.trim()){out.push('<div class="v2-md-spacer" aria-hidden="true"></div>');continue}
   if(heading){const level=heading[1].length;out.push("<h"+level+" class=\"v2-md-heading v2-md-h"+level+"\">"+renderInlineMarkdown(heading[2])+"</h"+level+">");continue}
-  if(/^>\\s?/.test(line)){out.push('<blockquote class="v2-md-quote">'+renderInlineMarkdown(line.replace(/^>\\s?/,""))+"</blockquote>");continue}
+  if(/^>\s?/.test(line)){out.push('<blockquote class="v2-md-quote">'+renderInlineMarkdown(line.replace(/^>\s?/,""))+"</blockquote>");continue}
   out.push("<p>"+renderInlineMarkdown(line)+"</p>");
  }
  flushList();
@@ -244,7 +244,7 @@ const refresh=async()=>{
  }
  $("sList").innerHTML=messages.map(m=>'<article class="studio-history-item"><div><b>'+esc(m.destination_type==="user"?"DM User":"# Channel")+'</b><div class="muted">'+esc(m.content||"Components V2 message")+'</div><small class="muted">'+(m.error?"Gagal: "+esc(m.error):m.next_at?"Terjadwal "+new Date(m.next_at).toLocaleString("id-ID"):m.message_id?"Terkirim":"Draft")+'</small></div><div class="row"><button class="secondary" data-edit="'+esc(m.id)+'">Edit</button><button class="danger" data-del="'+esc(m.id)+'">Hapus</button></div></article>').join("")||'<p class="muted">Belum ada pesan.</p>';
 };
-const reset=()=>{editing=null;components=[];selectedPath=[0];$("v2Json").value=JSON.stringify({flags:V2,components:[{type:10,content:"**Pesan baru DC STORE**"}]},null,2);$("sDest").value="channel";$("destinationChannel").classList.remove("hidden");$("destinationUser").classList.add("hidden");$("sCh").disabled=false;$("sAt").value="";$("sRep").value="0";preview()};
+const reset=()=>{editing=null;components=[];selectedPath=[0];$("v2Json").value=JSON.stringify({flags:V2,components:[{type:10,content:"**Pesan baru DC STORE**"}]},null,2);$("sDest").value="channel";$("destinationChannel").classList.remove("hidden");$("destinationUser").classList.add("hidden");$("sCh").disabled=false;$("sAt").value="";$("sRep").value="0";renderStructure();preview()};
 const send=async()=>{
  let payload;try{payload=parsePayload($("v2Json").value)}catch(e){notice(e.message);return}
  const dest=$("sDest").value,recipient=botChatRecipient;
