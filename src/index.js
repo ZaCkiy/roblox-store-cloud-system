@@ -4,6 +4,7 @@ import { syncRobloxInventory } from "./roblox-inventory.js";
 import { registerCommands, upsertDashboard, discordApi } from "./discord.js";
 import { buildDashboardEmbed, dashboardData, rupiah, syncMemberCount } from "./store.js";
 import { verifyUserPassword } from "./users.js";
+import { applyAccountRuntimeConfig, handleAccountAuth, handleAccountApi } from "./account-v2.js";
 import { handlePurchaseInteraction, purchaseModalResponse } from "./purchases.js";
 import { handleStorefrontInteraction, syncStorefrontMenu, syncClaimPanel } from "./storefront.js";
 import { BUTTON_DEFINITIONS, TEXT_DEFINITIONS, getUiConfig } from "./ui-config.js";
@@ -63,7 +64,9 @@ async function adminApi(request, env, url) {
   }
   const session = await adminAuth(request, env);
   if (!session) return json({ error:"Sesi admin tidak valid." }, 401);
-  const ownerOnly = ["/api/rolimons/sync","/api/limited-inventory/sync","/api/limited-listing/settings","/api/limited-listing/publish","/api/limited-inventory/price","/api/bot-chat/search","/api/bot-chat/send","/api/storefront/menu/publish","/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes","/api/storefront/menu/sync","/api/storefront/claim-panel/sync","/api/ui-config","/api/services","/api/payment-methods"];
+  const accountResponse = await handleAccountApi(request, env, url, session);
+  if (accountResponse) return accountResponse;
+  const ownerOnly = ["/api/rolimons/sync","/api/limited-inventory/sync","/api/limited-listing/settings","/api/limited-listing/publish","/api/limited-inventory/price","/api/bot-chat/search","/api/bot-chat/send","/api/storefront/menu/publish","/api/settings","/api/fields","/api/admins","/api/permissions","/api/templates","/api/commands/sync","/api/dashboard/refresh","/api/dashboard/reset","/api/transactions/reset","/api/transactions/player","/api/discount-codes","/api/storefront/menu/sync","/api/storefront/claim-panel/sync","/api/ui-config","/api/services","/api/payment-methods","/api/account/config","/api/account/users"];
   if (ownerOnly.some(path => url.pathname === path || url.pathname.startsWith(path + "/")) && !["owner","admin"].includes(session.role)) {
     return json({error:"Akses ditolak. Hanya owner/admin yang dapat mengubah konfigurasi ini."},403);
   }
@@ -718,7 +721,10 @@ async function handleDiscord(request, env, ctx) {
 export default {
   async fetch(request, env, ctx) {
     try {
+      env = await applyAccountRuntimeConfig(env);
       const url = new URL(request.url);
+      const accountAuthResponse = await handleAccountAuth(request, env);
+      if (accountAuthResponse) return accountAuthResponse;
       const productMedia=url.pathname.match(/^\/media\/products\/(\d+)$/);
       if(productMedia && request.method==="GET") {
         const row=await env.DB.prepare("SELECT icon_data FROM products WHERE id=? AND active=1").bind(Number(productMedia[1])).first();
@@ -731,7 +737,7 @@ export default {
       }
       if (url.pathname === "/discord/interactions" && request.method === "POST") return handleDiscord(request, env, ctx);
       if (url.pathname.startsWith("/api/")) return await adminApi(request, env, url);
-      if (url.pathname === "/health") return json({ok:true,service:"Roblox Store Cloud System",version:"ui-refresh-20261224-1"});
+      if (url.pathname === "/health") return json({ok:true,service:"Roblox Store Cloud System",version:"account-config-v2-20261227-1"});
       if (url.pathname === "/version") return json({ok:true,service:"Roblox Store Cloud System",version:"ui-refresh-20261224-1",branch:"main",ui:"store-control-panel-v2"});
       const assetResponse = await env.ASSETS.fetch(request);
       const contentType = assetResponse.headers.get("content-type") || "";
@@ -750,6 +756,7 @@ export default {
     }
   },
   async scheduled(event, env, ctx) {
+    env = await applyAccountRuntimeConfig(env);
     ctx.waitUntil((async()=>{
       if(event.cron==="0 17 * * 1") {
         try {

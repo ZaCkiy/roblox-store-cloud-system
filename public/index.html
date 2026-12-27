@@ -76,7 +76,7 @@ async function sendBotChatMessage(){
 }
 async function login(){try{await api("/api/login","POST",{username:$("username").value,password:$("password").value});$("login").classList.add("hidden");$("app").classList.remove("hidden");await load()}catch(e){$("loginMsg").textContent=e.message}}
 async function logout(){await api("/api/logout","POST",{});location.reload()}
-function tab(n){if(!["home","products","botChat"].includes(n))n="home";document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x.dataset.tab===n));["home","dashboard","mainMenu","services","payments","ticketSettings","products","codes","commands","admins","botChat","navigation","logs"].forEach(x=>{const p=$("panel-"+x);if(p)p.classList.toggle("hidden",x!==n)})}
+function tab(n){if(!["home","products","botChat","account"].includes(n))n="home";document.querySelectorAll(".tab").forEach(x=>x.classList.toggle("active",x.dataset.tab===n));["home","dashboard","mainMenu","services","payments","ticketSettings","products","codes","commands","admins","botChat","navigation","logs","account"].forEach(x=>{const p=$("panel-"+x);if(p)p.classList.toggle("hidden",x!==n)})}
 async function load(){
   if(!inventoryRefreshTimer)inventoryRefreshTimer=setInterval(async()=>{if(document.hidden||$("app").classList.contains("hidden"))return;try{const fresh=await api("/api/limited-inventory");state.rolimonsInventory=fresh;renderLimitedInventory(fresh)}catch(error){$("rolimonsSyncStatus").textContent="Pembaruan daftar produk gagal: "+error.message}},30000);
  const inventoryTask=api("/api/limited-inventory").then(inventory=>{
@@ -452,4 +452,4 @@ api("/api/overview").then(()=>{$("login").classList.add("hidden");$("app").class
   });
   observer.observe(document.body, { childList: true, subtree: true });
 })();
-</script></body></html>
+</script><script src="/account-v2.js"></script></body></html>

@@ -37,7 +37,9 @@ export async function verifySessionCookie(cookie, secret) {
   for (let i = 0; i < signature.length; i++) diff |= signature.charCodeAt(i) ^ expected.charCodeAt(i);
   if (diff !== 0) return null;
   try {
-    const decoded = JSON.parse(atob(payload.replaceAll("-","+").replaceAll("_","/")));
+    const binary = atob(payload.replaceAll("-","+").replaceAll("_","/"));
+    const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+    const decoded = JSON.parse(new TextDecoder().decode(bytes));
     if (decoded.exp < Math.floor(Date.now() / 1000)) return null;
     return decoded;
   } catch { return null; }
