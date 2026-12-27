@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   normalizeRobloxCollectibles,
   fetchRobloxCollectibles,
+  syncRobloxInventory,
   calculateRobloxBackoff,
   countChangedInventoryItems,
   resolveSyncedCollection,
@@ -15,6 +16,66 @@ test("Update Now restores hidden items to LIVE and preserves OTHER collection", 
   assert.equal(resolveSyncedCollection("LIVE"), "LIVE");
   assert.equal(resolveSyncedCollection("OTHER"), "OTHER");
   assert.equal(resolveSyncedCollection(null), "LIVE");
+});
+
+test("Update Now restores HIDDEN items while preserving OTHER collection from D1", async () => {
+  const settings = {
+    roblox_inventory_user_id: "3181935827",
+    limited_inventory_retry_at: "0",
+    limited_inventory_last_request_at: "0",
+    limited_inventory_429_count: "0"
+  };
+  const existingRows = [
+    { item_id: "123", stock: 1, rap: 0, value: 0, thumbnail_url: "", collection_name: "HIDDEN" },
+    { item_id: "456", stock: 1, rap: 0, value: 0, thumbnail_url: "", collection_name: "OTHER" }
+  ];
+  const batchWrites = [];
+  const db = {
+    prepare(sql) {
+      let args = [];
+      const statement = {
+        bind(...values) { args = values; return statement; },
+        async first() {
+          if (sql.includes("SELECT value FROM settings WHERE key=?")) return { value: settings[args[0]] ?? null };
+          return null;
+        },
+        async all() {
+          if (sql.includes("SELECT item_id,stock,rap,value,thumbnail_url,collection_name")) return { results: existingRows };
+          return { results: [] };
+        },
+        async run() {
+          if (sql.includes("INSERT INTO settings")) settings[args[0]] = String(args[1]);
+          return { meta: { changes: 1 } };
+        }
+      };
+      return statement;
+    },
+    async batch(statements) {
+      batchWrites.push(...statements);
+      return [];
+    }
+  };
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(JSON.stringify({
+    data: [
+      { assetId: 123, name: "Hidden Hat", userAssetId: 1 },
+      { assetId: 456, name: "Other Hat", userAssetId: 2 }
+    ],
+    nextPageCursor: null
+  }), { status: 200, headers: { "content-type": "application/json" } });
+  try {
+    const result = await syncRobloxInventory({ DB: db });
+    assert.equal(result.ok, true);
+    const upsert = batchWrites[0];
+    assert.match(upsert.sql, /collection_name=excluded\.collection_name/);
+    const payload = JSON.parse(upsert.args[0]);
+    assert.deepEqual(payload.map(item => [item.item_id, item.collection_name]), [
+      ["123", "LIVE"],
+      ["456", "OTHER"]
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
 });
 
 test("counts changed, new, and removed inventory rows without undefined identifiers", () => {
