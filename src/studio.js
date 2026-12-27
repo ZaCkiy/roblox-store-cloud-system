@@ -11,31 +11,67 @@ const call = (env, path, method, body) => discordApi(path, env.DISCORD_BOT_TOKEN
 
 export function normalizeComponentsV2(input) {
   let payload = input;
+  if (payload && typeof payload === "object" && !Array.isArray(payload) && payload.message && typeof payload.message === "object" && !payload.components) payload = payload.message;
+  if (payload && typeof payload === "object" && !Array.isArray(payload) && payload.payload && typeof payload.payload === "object" && !payload.components) payload = payload.payload;
   if (Array.isArray(payload)) payload = { flags: COMPONENTS_V2, components: payload };
   if (!payload || typeof payload !== "object" || Array.isArray(payload)) throw new Error("JSON harus berupa object message Discord atau array components.");
   if (payload.content != null || payload.embeds != null) throw new Error("Components V2 tidak dapat digabung dengan content atau embeds legacy.");
   if (!Array.isArray(payload.components) || !payload.components.length) throw new Error("JSON harus memiliki array components yang tidak kosong.");
   const flags = Number(payload.flags ?? COMPONENTS_V2);
-  if ((flags & COMPONENTS_V2) !== COMPONENTS_V2) throw new Error("Message flag IS_COMPONENTS_V2 (32768) wajib aktif.");
+  if (!Number.isInteger(flags) || (flags & COMPONENTS_V2) !== COMPONENTS_V2) throw new Error("Message flag IS_COMPONENTS_V2 (32768) wajib aktif.");
   const result = { flags, components: payload.components, allowed_mentions: payload.allowed_mentions || { parse: [] } };
   const count = { value: 0 }, chars = { value: 0 };
   const walk = nodes => {
+    if (!Array.isArray(nodes)) throw new Error("Daftar child components harus berupa array.");
     for (const node of nodes) {
-      if (!node || typeof node !== "object" || !Number.isInteger(Number(node.type))) throw new Error("Setiap component harus berupa object dengan type angka.");
+      if (!node || typeof node !== "object" || Array.isArray(node) || !Number.isInteger(Number(node.type))) throw new Error("Setiap component harus berupa object dengan type angka.");
+      const type = Number(node.type);
       count.value++;
       if (count.value > MAX_COMPONENTS) throw new Error("Components V2 maksimal 40 component.");
-      if (node.type === 10) chars.value += String(node.content || "").length;
-      if (node.type === 17 || node.type === 9 || node.type === 1 || node.type === 14 || node.type === 12 || node.type === 13 || node.type === 18 || node.type === 19 || node.type === 20 || node.type === 21 || node.type === 22 || node.type === 23 || node.type === 24 || node.type === 25) {
-        if (Array.isArray(node.components)) walk(node.components);
-        if (Array.isArray(node.items)) walk(node.items);
-        if (Array.isArray(node.accessory) && node.accessory.length) walk(node.accessory);
-        else if (node.accessory && typeof node.accessory === "object") walk([node.accessory]);
+      if (type === 10) chars.value += String(node.content || "").length;
+      if (type === 24) {
+        if (!Array.isArray(node.items) || node.items.length < 1 || node.items.length > 10) throw new Error("Collapsible harus memiliki 1 sampai 10 items.");
+        for (const item of node.items) {
+          if (!item || typeof item !== "object" || Array.isArray(item)) throw new Error("Setiap Collapsible item harus berupa object.");
+          if (typeof item.label !== "string" || item.label.length < 1 || item.label.length > 100) throw new Error("Label Collapsible item harus 1 sampai 100 karakter.");
+          if (item.description != null && (typeof item.description !== "string" || item.description.length > 100)) throw new Error("Deskripsi Collapsible item maksimal 100 karakter.");
+          if (item.expanded != null && typeof item.expanded !== "boolean") throw new Error("expanded pada Collapsible item harus boolean.");
+          if (!Array.isArray(item.components) || item.components.length < 1) throw new Error("Collapsible item harus memiliki child components.");
+          walk(item.components);
+        }
+        continue;
       }
+      if (type === 25) {
+        if (!Array.isArray(node.groups) || node.groups.length < 1 || node.groups.length > 8) throw new Error("Overflow Menu harus memiliki 1 sampai 8 groups.");
+        let menuItems = 0;
+        for (const group of node.groups) {
+          if (!group || typeof group !== "object" || Array.isArray(group)) throw new Error("Setiap Overflow Menu group harus berupa object.");
+          if (group.label != null && (typeof group.label !== "string" || group.label.length > 80)) throw new Error("Label Overflow Menu group maksimal 80 karakter.");
+          if (!Array.isArray(group.components) || group.components.length < 1) throw new Error("Overflow Menu group harus memiliki Menu Action Items.");
+          menuItems += group.components.length;
+          if (group.components.some(item => Number(item?.type) !== 26)) throw new Error("Overflow Menu group hanya boleh berisi Menu Action Item (type 26).");
+          walk(group.components);
+        }
+        if (menuItems > 8) throw new Error("Overflow Menu maksimal 8 Menu Action Items.");
+        continue;
+      }
+      if (type === 12) {
+        if (!Array.isArray(node.items) || node.items.length < 1 || node.items.length > 10) throw new Error("Media Gallery harus memiliki 1 sampai 10 items.");
+        continue;
+      }
+      if (Array.isArray(node.components)) walk(node.components);
+      if (node.accessory && typeof node.accessory === "object") walk([node.accessory]);
     }
   };
   walk(result.components);
   if (chars.value > MAX_TEXT) throw new Error("Total teks Text Display maksimal 4.000 karakter.");
   return result;
+}
+
+export function resolveDiscordGuildId(env) {
+  const guildId = String(env?.DISCORD_GUILD_ID ?? "").trim();
+  if (!/^[0-9]{15,22}$/.test(guildId)) throw new Error("DISCORD_GUILD_ID belum dikonfigurasi dengan Discord Server ID yang valid.");
+  return guildId;
 }
 
 const legacyPayload = m => {
@@ -55,9 +91,9 @@ async function ensureSchema(env) {
 }
 
 async function channels(env) {
-  if (!/^\\d{15,22}$/.test(String(env.DISCORD_GUILD_ID || ""))) throw new Error("DISCORD_GUILD_ID belum dikonfigurasi.");
-  const guild = await call(env, `/guilds/${env.DISCORD_GUILD_ID}`, "GET");
-  const list = await call(env, `/guilds/${env.DISCORD_GUILD_ID}/channels`, "GET");
+  const guildId = resolveDiscordGuildId(env);
+  const guild = await call(env, `/guilds/${guildId}`, "GET");
+  const list = await call(env, `/guilds/${guildId}/channels`, "GET");
   return (list || []).filter(channel => channel.type === 0 || channel.type === 5)
     .map(channel => ({ id: channel.id, name: `${guild.name} · #${channel.name}` }));
 }
