@@ -76,7 +76,7 @@ const renderInlineMarkdown=value=>{
  return html;
 };
 const renderDiscordText=value=>{
- const normalized=String(value??"").replace(/\\r?\\n/g,"\n").replace(/\r\n?/g,"\n");
+ const normalized=String(value??"").replace(/\\r\\n/g,"\n").replace(/\\n/g,"\n").replace(/\r\n?/g,"\n");
  const lines=normalized.split("\n"),out=[];
  let listType=null,listItems=[];
  const flushList=()=>{if(!listType)return;out.push("<"+listType+">"+listItems.map(item=>"<li>"+renderInlineMarkdown(item)+"</li>").join("")+"</"+listType+">");listType=null;listItems=[]};
