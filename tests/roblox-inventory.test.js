@@ -34,6 +34,8 @@ test("Update Now restores HIDDEN items while preserving OTHER collection from D1
     prepare(sql) {
       let args = [];
       const statement = {
+        get sql() { return sql; },
+        get args() { return args; },
         bind(...values) { args = values; return statement; },
         async first() {
           if (sql.includes("SELECT value FROM settings WHERE key=?")) return { value: settings[args[0]] ?? null };
