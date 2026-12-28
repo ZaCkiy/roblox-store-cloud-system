@@ -234,7 +234,7 @@ export async function syncRolimonsInventory(env,{force=false}={}) {
       const value=Math.max(0,Number(meta.value)||0);
       const thumbnail=String(meta.thumbnail_url||"");
       stmts.push(env.DB.prepare(
-        "INSERT INTO limited_inventory_items(item_id,name,acronym,rap,value,stock,price_idr,thumbnail_url,collection_name,last_seen_at,updated_at) VALUES(?,?,?,?,?,?,0,?,'LIVE',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(item_id) DO UPDATE SET name=excluded.name,acronym=excluded.acronym,rap=excluded.rap,value=excluded.value,stock=excluded.stock,thumbnail_url=CASE WHEN excluded.thumbnail_url<>'' THEN excluded.thumbnail_url ELSE limited_inventory_items.thumbnail_url END,last_seen_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP"
+        "INSERT INTO limited_inventory_items(item_id,name,acronym,rap,value,stock,price_idr,thumbnail_url,collection_name,last_seen_at,updated_at) VALUES(?,?,?,?,?,?,0,?,'LIVE',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) ON CONFLICT(item_id) DO UPDATE SET name=excluded.name,acronym=excluded.acronym,rap=excluded.rap,value=excluded.value,stock=excluded.stock,thumbnail_url=CASE WHEN excluded.thumbnail_url<>'' THEN excluded.thumbnail_url ELSE limited_inventory_items.thumbnail_url END,collection_name='LIVE',last_seen_at=CURRENT_TIMESTAMP,updated_at=CURRENT_TIMESTAMP"
       ).bind(item.item_id,name,acronym,rap,value,item.stock,thumbnail));
     }
     if(stmts.length) for(let i=0;i<stmts.length;i+=80) await env.DB.batch(stmts.slice(i,i+80));
@@ -270,7 +270,7 @@ export async function syncRolimonsInventory(env,{force=false}={}) {
 
 export async function listLimitedInventory(env) {
   const [items,last,status,userId,logs,retryAt,lastRequest,provider,pageCount,copyCount]=await Promise.all([
-    env.DB.prepare("SELECT item_id,name,acronym,rap,value,stock,price_idr,thumbnail_url,collection_name,last_seen_at,updated_at FROM limited_inventory_items WHERE COALESCE(collection_name,'LIVE')<>'HIDDEN' ORDER BY name COLLATE NOCASE").all(),
+    env.DB.prepare("SELECT item_id,name,acronym,rap,value,stock,price_idr,thumbnail_url,CASE WHEN UPPER(COALESCE(collection_name,'LIVE'))='HIDDEN' THEN 'HIDDEN' ELSE 'LIVE' END AS collection_name,last_seen_at,updated_at FROM limited_inventory_items WHERE UPPER(COALESCE(collection_name,'LIVE'))<>'HIDDEN' ORDER BY name COLLATE NOCASE").all(),
     setting(env,"limited_inventory_last_updated_at",await setting(env,"rolimons_inventory_last_updated_at","")),
     setting(env,"limited_inventory_sync_status",await setting(env,"rolimons_inventory_sync_status","not_synced")),
     setting(env,"roblox_inventory_user_id",await setting(env,"rolimons_user_id","3181935827")),
@@ -323,11 +323,11 @@ export async function hideLimitedItem(env,body) {
   if(String(existing.collection_name||"LIVE").toUpperCase()==="HIDDEN") {
     throw new Error("Item ini sudah dihapus dari LIVE COLLECTION.");
   }
-  if(String(existing.collection_name||"LIVE").toUpperCase()!=="LIVE") {
-    throw new Error("Hanya item LIVE COLLECTION yang dapat dihapus melalui tindakan ini.");
-  }
+  // Every row in limited_inventory_items is Roblox inventory. Legacy OTHER labels
+  // are stale metadata, not evidence that this is a manual product. Manual products
+  // live in the separate products table and never reach this action.
   const result=await env.DB.prepare(
-    "UPDATE limited_inventory_items SET collection_name='HIDDEN',updated_at=CURRENT_TIMESTAMP WHERE item_id=? AND COALESCE(collection_name,'LIVE')='LIVE'"
+    "UPDATE limited_inventory_items SET collection_name='HIDDEN',updated_at=CURRENT_TIMESTAMP WHERE item_id=? AND UPPER(COALESCE(collection_name,'LIVE'))<>'HIDDEN'"
   ).bind(itemId).run();
   if(!Number(result.meta?.changes||0)) throw new Error("Item gagal dihapus. Muat ulang inventory lalu coba lagi.");
   const hidden=await env.DB.prepare(
