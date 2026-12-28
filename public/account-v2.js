@@ -62,7 +62,7 @@
     </section>
     <div class="account-footnote">Login password lama tetap tersedia sebagai jalur pemulihan. Fungsi produk, inventori, tiket, pembayaran, transaksi, dan Beranda tidak diubah oleh modul akun ini.</div>
   `;
-  const anchor = document.getElementById("panel-logs") || document.getElementById("panel-home");
+  const anchor = document.getElementById("panel-home");
   if (anchor) anchor.insertAdjacentElement("afterend", panel);
 
   const login = $("login");
