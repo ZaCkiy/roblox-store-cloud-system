@@ -27,11 +27,6 @@ const say=node=>{const text=node.textContent;if(!text)return;
  if(failed&&node.id==="loginMsg"){login.classList.remove("shake");void login.offsetWidth;login.classList.add("shake")}};
 ["notice","loginMsg"].forEach(id=>watch($(id),()=>say($(id))));
 
-// Kartu statistik
-const stats=el("div",{className:"stats"});$("overview").after(stats);
-watch($("overview"),()=>{const d=state.data;if(!d)return;$("overview").hidden=true;
- stats.innerHTML=[["Transaksi",d.tx],["Omzet (Rp)",d.revenue],["Produk terjual",d.sold]].map(([n,v])=>'<div class="stat"><span class="muted">'+n+'</span><b>'+Number(v||0).toLocaleString("id-ID")+'</b></div>').join("")});
-
 // Cari dan filter produk
 const list=$("productsList"),tools=el("div",{className:"tools",innerHTML:'<input type="search" aria-label="Cari produk" placeholder="Cari nama atau kategori"><select aria-label="Filter status"><option value="">Semua</option><option value="· Aktif">Aktif</option><option value="· Nonaktif">Nonaktif</option></select>'}),none=el("p",{className:"muted",textContent:"Tidak ada produk yang cocok.",hidden:true});
 list.before(tools);list.after(none);
