@@ -27,7 +27,7 @@ const paint=()=>document.querySelectorAll("button:not(.tab)").forEach(b=>{
  b.title=text;b.setAttribute("aria-label",text);b.classList.add("ic");
  b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+P[m[0]]+'"/></svg>'+(m[1]?"<span>"+m[1]+"</span>":"");
 });
-document.body.append(Object.assign(document.createElement("script"),{src:"/studio-plus.js?v=20261228-ui-audit-v3"}));
+document.body.append(Object.assign(document.createElement("script"),{src:"/studio-plus.js?v=20261228-ui-audit-v4"}));
 
 new MutationObserver(paint).observe(document.body,{childList:true,subtree:true});paint();
 })();
