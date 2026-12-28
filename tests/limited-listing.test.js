@@ -186,8 +186,8 @@ test("saving a Roblox inventory item changes price only and never reclassifies L
   assert.match(components[2].components[2].content, /Belum ada item/);
 });
 
-test("hiding a LIVE item marks it HIDDEN and verifies the persisted state", async () => {
-  const row={item_id:"303",name:"Hidden Limited",collection_name:"LIVE"};
+test("hiding a Roblox inventory item repairs stale OTHER classification and marks it HIDDEN", async () => {
+  const row={item_id:"303",name:"8-Bit HP Bar",collection_name:"OTHER"};
   const writes=[];
   const db={
     prepare(sql){
