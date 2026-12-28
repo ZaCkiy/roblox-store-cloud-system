@@ -43,7 +43,7 @@ watch($("app"),restore,{attributeFilter:["class"]});restore();
 
  
 // Tab Pembuat Pesan
-document.body.append(el("script",{src:"/studio.js?v=20261228-ui-audit-v3"}),el("script",{src:"/compact.js"}));
+document.body.append(el("script",{src:"/studio.js?v=20261228-ui-audit-v3"}),el("script",{src:"/compact.js?v=20261228-ui-audit-v4"}));
 
  // Shared Discord Guild channel selector. Reused by Beranda, Message Studio,
  // and future settings panels so every destination follows Account > Guild ID.
