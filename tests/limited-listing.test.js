@@ -210,7 +210,7 @@ test("hiding a Roblox inventory item repairs stale OTHER classification and mark
   };
   const {hideLimitedItem}=await import("../src/rolimons.js");
   const result=await hideLimitedItem({DB:db},{item_id:"303"});
-  assert.deepEqual(result,{ok:true,item_id:"303",name:"Hidden Limited",collection_name:"HIDDEN"});
+  assert.deepEqual(result,{ok:true,item_id:"303",name:"8-Bit HP Bar",collection_name:"HIDDEN"});
   assert.equal(row.collection_name,"HIDDEN");
   assert.equal(writes.length,1);
 });
