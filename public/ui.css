@@ -28,26 +28,20 @@ button[aria-busy=true]{cursor:progress;pointer-events:none}button[aria-busy=true
 @keyframes spin{to{rotate:1turn}}@keyframes in{from{opacity:0;translate:0 8px}}@keyframes sweep{from{transform:translateX(-100%)}to{transform:translateX(100%)}}@keyframes shake{25%{translate:-7px}75%{translate:7px}}
 @media(max-width:700px){main{padding:14px 12px}.card{padding:16px;border-radius:24px}#login:not(.hidden){grid-template-columns:1fr;gap:12px;margin:2vh auto;padding:16px}.hero{order:2;padding:18px}.hero h2{font-size:21px}}
 @media(min-width:701px){.tabs{flex-wrap:wrap}}
-@media(prefers-reduced-motion:reduce){*,*::after{animation-duration:.01ms!important;transition:none!important}button[aria-busy=true]::after,.skel::after{animation:fade 1.5s infinite alternate!important}@keyframes fade{to{opacity:.3}}}
-/* Control Panel V2: Service Manager, Form Builder, Payment Settings, Ticket Detail */
-.svc-list{display:grid;gap:12px;margin-top:14px}
-.svc-card{background:var(--high);border:1px solid var(--line);border-radius:18px;padding:16px;display:flex;justify-content:space-between;align-items:flex-start;gap:14px;flex-wrap:wrap}
-.svc-card.is-off{opacity:.65}
-.svc-meta{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center}
+@media(prefers-reduced-motion:reduce){
+ html{scroll-behavior:auto}
+ *,*::before,*::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}
+ button[aria-busy=true]::after{animation:none!important}
+}
 .badge{display:inline-flex;align-items:center;padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;background:var(--tonal);color:var(--on-tonal)}
 .badge.ok{background:#234733;color:#a8dab5}
 .badge.off{background:#4d2a32;color:#ffb4ab}
 .badge.info{background:#2a3a6e;color:#dbe1ff}
-.subtabs{display:flex;gap:8px;flex-wrap:wrap;margin:14px 0;padding-bottom:10px;border-bottom:1px solid var(--line)}
-.subtab{background:var(--high);color:var(--muted);padding:8px 14px;font-size:13px;min-height:44px}
-.subtab.active{background:var(--accent);color:var(--on)}
 .field-row{background:#17181f;border:1px solid var(--line);border-radius:14px;padding:14px;margin:10px 0}
 .preview-box{background:#2b2d31;border-left:4px solid #5865F2;border-radius:10px;padding:16px;margin-top:10px;color:#dbdee1}
 .preview-btn{display:inline-flex;align-items:center;gap:6px;padding:8px 14px;border-radius:6px;font-size:13px;font-weight:600;background:#5865F2;color:#fff;margin:4px 6px 4px 0}
 .preview-btn.sec{background:#4e5058}
-.modal-overlay{position:fixed;inset:0;background:#000a;z-index:30;display:flex;align-items:center;justify-content:center;padding:16px}
-.modal-box{background:var(--panel);border:1px solid var(--line);border-radius:24px;padding:22px;width:min(760px,100%);max-height:88vh;overflow-y:auto}
-@media(max-width:700px){.svc-card{flex-direction:column}}
+@media(max-width:700px){}
 
 /* Product Manager inventory and manual listing */
 .limited-source-card{padding:12px 16px}
@@ -78,7 +72,6 @@ button[aria-busy=true]{cursor:progress;pointer-events:none}button[aria-busy=true
 #panel-studio .studio-section-heading p{margin:5px 0 0}
 #panel-studio .import-panel{padding:14px;border:1px solid var(--line);border-radius:12px;background:var(--high);margin:12px 0}
 #panel-studio .json-editor{min-height:360px;font:12px/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;tab-size:2;white-space:pre;overflow:auto}
-#panel-studio .studio-schedule{margin-top:14px}
 #panel-studio .studio-actions{margin-top:16px}
 #panel-studio .status.good{color:#8fe0b4}
 #panel-studio .status.error{color:#ff9aab}
@@ -264,10 +257,8 @@ input::placeholder,textarea::placeholder{color:#8292ad;opacity:1}
 input:hover,select:hover,textarea:hover{border-color:#465b7e}
 input:focus,select:focus,textarea:focus{border-color:var(--accent);outline:0;box-shadow:0 0 0 3px color-mix(in srgb,var(--accent) 22%,transparent)}
 button{min-height:44px;padding:10px 16px;border:1px solid transparent;border-radius:11px;background:var(--accent);color:#11152d;font:600 14px/1.2 Inter,ui-sans-serif,system-ui,sans-serif;letter-spacing:0;box-shadow:none;touch-action:manipulation;transition:background .16s var(--ease),border-color .16s var(--ease),transform .12s var(--ease),box-shadow .16s var(--ease)}
-button.secondary,.tab,.subtab{background:var(--tonal);color:var(--on-tonal);border:1px solid transparent}
 button.danger{background:#552632;color:#ffdce2;border-color:#793746}
 button:hover:not(:disabled){filter:none;background:#a5b4fc;box-shadow:0 5px 14px rgba(0,0,0,.18)}
-button.secondary:hover:not(:disabled),.tab:hover:not(:disabled),.subtab:hover:not(:disabled){background:#2a3b5d;color:#fff}
 button.danger:hover:not(:disabled){background:#713344}
 button:active:not(:disabled){transform:translateY(1px) scale(.985);box-shadow:none}
 button:disabled{opacity:.48;cursor:not-allowed;filter:saturate(.5)}
@@ -290,17 +281,10 @@ body:has(#app:not(.hidden)){padding-left:232px}
 .stats{grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:14px}
 .stat{background:var(--surface-raised);border:1px solid var(--line);border-radius:15px;padding:17px}
 .stat b{font-size:26px;font-weight:700;color:#c7d2fe;line-height:1.2;margin-top:7px}
-.product,.inventory-item,.svc-card,.studio-history-item{background:var(--surface-raised);border:1px solid var(--line);border-radius:15px;box-shadow:none}
 .product{padding:15px}
 .product img{border-radius:10px;background:#0b1426}
-.svc-card{padding:18px}
 .field-row{background:var(--surface-soft);border:1px solid var(--line);border-radius:13px}
-.subtabs{gap:7px;border-color:var(--line);padding-bottom:12px}
-.subtab{min-height:42px;border-radius:10px;padding:9px 13px;font-size:12px}
-.subtab.active{background:#29365f;color:#e5e7ff;border-color:#46568c}
 .preview-box{background:#18243b;border:1px solid #344665;border-left:3px solid var(--accent);border-radius:12px;padding:16px;color:var(--text)}
-.modal-overlay{backdrop-filter:blur(5px)}
-.modal-box{background:var(--panel);border:1px solid var(--line);border-radius:18px;box-shadow:0 24px 70px #0008}
 .bot-chat-results{max-width:100%;overflow-x:auto;border:1px solid var(--line);border-radius:12px}
 .bot-chat-table{min-width:620px}
 .bot-chat-table th{background:var(--surface-soft);font-size:11px;text-transform:uppercase;letter-spacing:.06em}
@@ -321,7 +305,6 @@ body:has(#app:not(.hidden)){padding-left:232px}
 a{color:#a5b4fc}
 a:hover{color:#c7d2fe}
 code{font-family:"Fira Code",ui-monospace,monospace!important;font-size:.92em}
-:where(.card,.svc-card,.product,.inventory-item,.modal-box) :where(img){max-width:100%}
 .bot-chat-avatar{flex:none}
 #login:not(.hidden){width:min(100% - 32px,900px);max-width:900px;grid-template-columns:1.05fr 1fr;align-items:stretch;gap:24px;padding:24px;margin:8vh auto}
 #login .hero{background:linear-gradient(145deg,#1d2b50,#18243d);border:1px solid #35466b;border-radius:16px;padding:28px}
@@ -368,8 +351,6 @@ code{font-family:"Fira Code",ui-monospace,monospace!important;font-size:.92em}
  #panel-studio .json-editor{min-height:260px}
  #panel-studio .v2-property-row{grid-template-columns:minmax(0,1fr)}
  #panel-studio .studio-actions>button{flex:1 1 100%}
- .modal-overlay{padding:10px}
- .modal-box{padding:16px;max-height:92dvh}
 }
 @media(max-width:380px){
  .tab{font-size:9px;padding-inline:3px}
@@ -463,3 +444,11 @@ code{font-family:"Fira Code",ui-monospace,monospace!important;font-size:.92em}
  .tab{flex:0 0 76px;min-width:76px;width:76px;min-height:56px;font-size:10px;line-height:1.2}
  .tab span{max-width:100%;overflow:hidden;text-overflow:ellipsis}
 }
+
+/* UI audit: consistent controls, browser surfaces, and compact layout */
+:root{color-scheme:dark;accent-color:var(--color-primary);scrollbar-color:var(--color-border) var(--color-background)}
+::selection{background:var(--color-primary);color:var(--color-primary-foreground)}
+input,select,textarea{min-height:44px}
+button,.tab,.subtab{min-height:44px}
+.account-grid input,.account-user-form input,.account-user-form select{min-height:44px;background:var(--component-control-bg);border-color:var(--component-control-border);border-radius:var(--radius-control)}
+@media(prefers-reduced-motion:reduce){#bar.on{transition:none;transform:scaleX(1)}}
