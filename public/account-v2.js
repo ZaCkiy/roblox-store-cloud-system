@@ -322,7 +322,7 @@
   if (typeof originalTab === "function") {
     window.tab = name => {
       if (name !== "account") return originalTab(name);
-      document.querySelectorAll(".tab").forEach(button => button.classList.toggle("active", button.dataset.tab === "account"));
+      document.querySelectorAll(".tab").forEach(button => { const active = button.dataset.tab === "account"; button.classList.toggle("active", active); button.setAttribute("aria-pressed", String(active)); });
       ["home","products","botChat","studio","account"].forEach(key => {
         const section = $("panel-" + key);
         if (section) section.classList.toggle("hidden", key !== "account");
