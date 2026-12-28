@@ -72,7 +72,7 @@ new MutationObserver(records => {
 }).observe(document.body, { childList: true, subtree: true });
 
 // Tab Pembuat Pesan
-document.body.append(el("script",{src:"/studio.js?v=20261227-history-tree-preview-v2"}),el("script",{src:"/compact.js"}));
+document.body.append(el("script",{src:"/studio.js?v=20261228-clean-core-1"}),el("script",{src:"/compact.js"}));
 
  // Shared Discord Guild channel selector. Reused by Beranda, Message Studio,
  // and future settings panels so every destination follows Account > Guild ID.
