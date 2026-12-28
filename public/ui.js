@@ -6,7 +6,7 @@ const bar=el("div",{id:"bar"}),toast=el("div",{id:"toast"});toast.setAttribute("
 
 // Landing: kolom info di samping form login
 const login=$("login"),form=el("div");form.append(...login.childNodes);
-login.append(el("div",{className:"hero",innerHTML:"<h2>Kelola toko Roblox dan bot Discord dari satu tempat</h2><ul><li>Atur produk, stok, dan kode diskon</li><li>Publikasikan menu toko ke Discord</li><li>Pantau transaksi dan log pembelian</li></ul>"}),form);
+login.append(el("div",{className:"hero",innerHTML:"<h2>Kelola toko Roblox dan bot Discord dari satu tempat</h2><ul><li>Kelola inventory Roblox dan katalog produk</li><li>Buat dan kirim pesan Discord Components V2</li><li>Atur koneksi Discord dan akses akun</li></ul>"}),form);
 const eye=el("button",{type:"button",className:"secondary",textContent:"Lihat password"});
 eye.onclick=()=>{const p=$("password"),show=p.type==="password";p.type=show?"text":"password";eye.textContent=show?"Sembunyikan password":"Lihat password"};
 $("password").after(eye);
@@ -26,11 +26,6 @@ const say=node=>{const text=node.textContent;if(!text)return;
  toast.textContent=text;toast.className=failed?"bad":"";clearTimeout(timer);timer=setTimeout(()=>toast.textContent="",4000);
  if(failed&&node.id==="loginMsg"){login.classList.remove("shake");void login.offsetWidth;login.classList.add("shake")}};
 ["notice","loginMsg"].forEach(id=>watch($(id),()=>say($(id))));
-
-// Kartu statistik
-const stats=el("div",{className:"stats"});$("overview").after(stats);
-watch($("overview"),()=>{const d=state.data;if(!d)return;$("overview").hidden=true;
- stats.innerHTML=[["Transaksi",d.tx],["Omzet (Rp)",d.revenue],["Produk terjual",d.sold]].map(([n,v])=>'<div class="stat"><span class="muted">'+n+'</span><b>'+Number(v||0).toLocaleString("id-ID")+'</b></div>').join("")});
 
 // Cari dan filter produk
 const list=$("productsList"),tools=el("div",{className:"tools",innerHTML:'<input type="search" aria-label="Cari produk" placeholder="Cari nama atau kategori"><select aria-label="Filter status"><option value="">Semua</option><option value="· Aktif">Aktif</option><option value="· Nonaktif">Nonaktif</option></select>'}),none=el("p",{className:"muted",textContent:"Tidak ada produk yang cocok.",hidden:true});
@@ -77,7 +72,7 @@ new MutationObserver(records => {
 }).observe(document.body, { childList: true, subtree: true });
 
 // Tab Pembuat Pesan
-document.body.append(el("script",{src:"/studio.js?v=20261227-history-tree-preview-v2"}),el("script",{src:"/compact.js"}));
+document.body.append(el("script",{src:"/studio.js?v=20261228-minimal-panel-v1"}),el("script",{src:"/compact.js"}));
 
  // Shared Discord Guild channel selector. Reused by Beranda, Message Studio,
  // and future settings panels so every destination follows Account > Guild ID.
