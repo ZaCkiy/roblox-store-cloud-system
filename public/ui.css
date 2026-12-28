@@ -449,6 +449,6 @@ code{font-family:"Fira Code",ui-monospace,monospace!important;font-size:.92em}
 :root{color-scheme:dark;accent-color:var(--color-primary);scrollbar-color:var(--color-border) var(--color-background)}
 ::selection{background:var(--color-primary);color:var(--color-primary-foreground)}
 input,select,textarea{min-height:44px}
-button,.tab,.subtab{min-height:44px}
+button,.tab{min-height:44px}
 .account-grid input,.account-user-form input,.account-user-form select{min-height:44px;background:var(--component-control-bg);border-color:var(--component-control-border);border-radius:var(--radius-control)}
 @media(prefers-reduced-motion:reduce){#bar.on{transition:none;transform:scaleX(1)}}
