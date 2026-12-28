@@ -50,6 +50,25 @@
       <div class="account-actions"><button id="accSaveConfig" type="button">Simpan konfigurasi</button><span class="muted" id="accConfigMessage" role="status" aria-live="polite"></span></div>
       <div class="account-note"><strong>Redirect URI untuk Discord Developer Portal</strong><code id="accRedirectPreview">-</code><button type="button" class="secondary" id="accCopyRedirect">Salin URI</button></div>
     </section>
+
+    <section class="account-section account-owner-only" id="accountStoreSection">
+      <div class="account-section-heading"><div><h3>Store & Discord Operations</h3><p class="muted">Pengaturan identitas toko, channel operasional, dan status layanan. Nilai ini tetap dipakai oleh Discord bot.</p></div><span class="account-status">Owner managed</span></div>
+      <div class="account-grid">
+        <label>Nama toko<input id="accStoreName" maxlength="100"></label>
+        <label>Judul dashboard Discord<input id="accDashboardTitle" maxlength="100"></label>
+        <label>Dashboard Channel ID<input id="accDashboardChannel" inputmode="numeric"></label>
+        <label>Admin Claim Channel ID<input id="accAdminClaimChannel" inputmode="numeric"></label>
+        <label>Ticket Channel ID<input id="accTicketChannel" inputmode="numeric"></label>
+        <label>Buyer List Channel ID<input id="accBuyerListChannel" inputmode="numeric"></label>
+        <label>Review Channel ID<input id="accReviewChannel" inputmode="numeric"></label>
+        <label>Owner Discord User ID<input id="accOwnerDiscordId" inputmode="numeric"></label>
+        <label>Warna Dashboard<input id="accDashboardColor" placeholder="5865F2"></label>
+        <label>Status toko<select id="accOperationalStatus"><option>OPEN</option><option>CLOSED</option><option>BREAK</option></select></label>
+        <label>Batas Top Buyer<input id="accTopBuyerLimit" type="number" min="1" max="25"></label>
+        <label class="account-wide">Instruksi pembayaran manual<textarea id="accPaymentInstructions" rows="3"></textarea></label>
+      </div>
+      <div class="account-actions"><button id="accSaveStore" type="button">Simpan pengaturan toko</button><span class="muted" id="accStoreMessage" role="status" aria-live="polite"></span></div>
+    </section>
     <section class="account-section account-owner-only" id="accountUsersSection">
       <div class="account-section-heading"><div><h3>Account Access</h3><p class="muted">Atur siapa yang dapat masuk ke Control Panel.</p></div><span class="account-status">Owner managed</span></div>
       <div class="account-user-form">
@@ -123,7 +142,10 @@
       });
       const canViewConfig = account.role === "owner";
       $("accountConfigSection").hidden = !canViewConfig;
-      if (canViewConfig) await loadConfig();
+      if (canViewConfig) {
+        await loadConfig();
+        await loadStoreSettings();
+      }
       if (account.role === "owner") await loadUsers();
     } catch (error) {
       $("accountName").textContent = "Sesi belum aktif";
@@ -141,6 +163,23 @@
     $("accRedirectUri").value = config.redirectUri || "";
     $("accRedirectPreview").textContent = config.redirectUri || "-";
     $("discordConfigStatus").textContent = (config.botTokenConfigured ? "Bot token tersimpan" : "Bot token belum diatur") + " · " + (config.oauthSecretConfigured ? "OAuth siap" : "OAuth belum aktif");
+  }
+
+
+  async function loadStoreSettings() {
+    const data = await request("/api/overview");
+    const settings = data.data?.settings || {};
+    const fields = {
+      accStoreName:"store_name", accDashboardTitle:"dashboard_title",
+      accDashboardChannel:"dashboard_channel_id", accAdminClaimChannel:"admin_claim_channel_id",
+      accTicketChannel:"ticket_channel_id", accBuyerListChannel:"buyer_list_channel_id",
+      accReviewChannel:"review_channel_id", accOwnerDiscordId:"owner_discord_id",
+      accDashboardColor:"dashboard_color", accOperationalStatus:"operational_status",
+      accTopBuyerLimit:"top_buyer_limit", accPaymentInstructions:"payment_instructions"
+    };
+    for (const [id,key] of Object.entries(fields)) {
+      const node=$(id); if(node) node.value=settings[key] ?? (key==="top_buyer_limit" ? 5 : key==="operational_status" ? "OPEN" : "");
+    }
   }
 
   async function loadUsers() {
@@ -187,6 +226,31 @@
     } finally {
       button.disabled = false;
       button.textContent = "Simpan konfigurasi";
+    }
+  });
+
+
+  $("accSaveStore").addEventListener("click", async () => {
+    const button=$("accSaveStore");
+    button.disabled=true;button.textContent="Menyimpan...";
+    showMessage("accStoreMessage","");
+    const fields = {
+      accStoreName:"store_name", accDashboardTitle:"dashboard_title",
+      accDashboardChannel:"dashboard_channel_id", accAdminClaimChannel:"admin_claim_channel_id",
+      accTicketChannel:"ticket_channel_id", accBuyerListChannel:"buyer_list_channel_id",
+      accReviewChannel:"review_channel_id", accOwnerDiscordId:"owner_discord_id",
+      accDashboardColor:"dashboard_color", accOperationalStatus:"operational_status",
+      accTopBuyerLimit:"top_buyer_limit", accPaymentInstructions:"payment_instructions"
+    };
+    const body={};
+    for(const [id,key] of Object.entries(fields)) body[key]=$(id).value.trim();
+    try {
+      await request("/api/settings","POST",body);
+      showMessage("accStoreMessage","Pengaturan toko berhasil disimpan.");
+    } catch(error) {
+      showMessage("accStoreMessage",error.message,true);
+    } finally {
+      button.disabled=false;button.textContent="Simpan pengaturan toko";
     }
   });
 
@@ -259,7 +323,7 @@
     window.tab = name => {
       if (name !== "account") return originalTab(name);
       document.querySelectorAll(".tab").forEach(button => button.classList.toggle("active", button.dataset.tab === "account"));
-      ["home","dashboard","mainMenu","services","payments","ticketSettings","products","codes","commands","admins","botChat","navigation","logs","account"].forEach(key => {
+      ["home","products","botChat","studio","account"].forEach(key => {
         const section = $("panel-" + key);
         if (section) section.classList.toggle("hidden", key !== "account");
       });
