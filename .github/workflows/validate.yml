@@ -27,7 +27,7 @@ jobs:
         run: npm install
       - name: Validate JavaScript syntax
         run: |
-          for file in src/*.js scripts/*.js public/ui.js public/ux.js; do
+          for file in src/*.js scripts/*.js public/ui.js public/studio.js public/compact.js public/account-v2.js; do
             node --check "$file"
           done
       - name: Run Storefront V2 tests
