@@ -85,7 +85,8 @@ test("read-back verification requires exact component text, including names, sto
 
 test("publishing reads price and collection from D1 and preserves both in Discord payload", async () => {
   const inventoryRows = [
-    { item_id: "101", name: "Live Limited", stock: 3, price_idr: 125000, collection_name: "LIVE" }
+    { item_id: "101", name: "Live Limited", stock: 3, price_idr: 125000, collection_name: "LIVE" },
+    { item_id: "102", name: "8-Bit HP Bar", stock: 2, price_idr: 125000, collection_name: "OTHER" }
   ];
   const manualRows = [
     { id: 19, name: "Poison Horns", stock: 1, price_idr: 110000000, active: 1 },
@@ -132,16 +133,18 @@ test("publishing reads price and collection from D1 and preserves both in Discor
   try {
     const result = await publishLimitedListing({ DB: db, DISCORD_BOT_TOKEN: "test-token" });
     assert.equal(result.ok, true);
-    assert.equal(result.item_count, 3);
-    assert.equal(result.live_item_count, 1);
+    assert.equal(result.item_count, 4);
+    assert.equal(result.live_item_count, 2);
     assert.equal(result.other_item_count, 2);
     assert.equal(result.manual_product_count, 2);
-    assert.ok(queries.some(sql => /SELECT item_id,name,stock,price_idr,collection_name FROM limited_inventory_items/.test(sql)));
+    assert.ok(queries.some(sql => /SELECT item_id,name,stock,price_idr,collection_name FROM limited_inventory_items WHERE stock>0 AND COALESCE\(collection_name,'LIVE'\)<>'HIDDEN'/.test(sql)));
     assert.ok(queries.some(sql => /SELECT id,name,stock,price_idr,active FROM products WHERE active=1 AND stock>0/.test(sql)));
     const live = sentPayload.components[2].components[0].content;
     const other = sentPayload.components[2].components[2].content;
     assert.match(live, /Live Limited\s+3\s+Rp\. 125\.000/);
+    assert.match(live, /8-Bit HP Bar\s+2\s+Rp\. 125\.000/);
     assert.doesNotMatch(live, /Poison Horns|Frozen Horns/);
+    assert.doesNotMatch(other, /8-Bit HP Bar/);
     assert.match(other, /Poison Horns\s+1\s+Rp\. 110\.000\.000/);
     assert.match(other, /Frozen Horns\s+1\s+Rp\. 145\.000\.000/);
     assert.ok(writes.some(write => write.args[0] === "limited_listing_last_published_at"));

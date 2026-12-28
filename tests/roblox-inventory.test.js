@@ -10,15 +10,15 @@ import {
   getRobloxCooldown
 } from "../src/roblox-inventory.js";
 
-test("Update Now restores hidden items to LIVE and preserves OTHER collection", () => {
+test("Roblox inventory always resolves to LIVE regardless of stale D1 collection labels", () => {
   assert.equal(resolveSyncedCollection("HIDDEN"), "LIVE");
   assert.equal(resolveSyncedCollection("hidden"), "LIVE");
   assert.equal(resolveSyncedCollection("LIVE"), "LIVE");
-  assert.equal(resolveSyncedCollection("OTHER"), "OTHER");
+  assert.equal(resolveSyncedCollection("OTHER"), "LIVE");
   assert.equal(resolveSyncedCollection(null), "LIVE");
 });
 
-test("Update Now restores HIDDEN items while preserving OTHER collection from D1", async () => {
+test("Update Now moves Roblox-owned assets from stale OTHER or HIDDEN labels back to LIVE", async () => {
   const settings = {
     roblox_inventory_user_id: "3181935827",
     limited_inventory_retry_at: "0",
@@ -73,7 +73,7 @@ test("Update Now restores HIDDEN items while preserving OTHER collection from D1
     const payload = JSON.parse(upsert.args[0]);
     assert.deepEqual(payload.map(item => [item.item_id, item.collection_name]), [
       ["123", "LIVE"],
-      ["456", "OTHER"]
+      ["456", "LIVE"]
     ]);
   } finally {
     globalThis.fetch = originalFetch;
