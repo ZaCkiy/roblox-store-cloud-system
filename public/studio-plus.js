@@ -77,6 +77,24 @@ document.head.insertAdjacentHTML("beforeend",`<style>
 #v2Structure .v2-icon-action:disabled{opacity:.25}#v2Structure .v2-remove{color:#ffb4ab!important}
 #v2Structure .v2-icon-action svg{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:2}
 #v2Structure .v2-tree-add{grid-column:1/-1;display:flex;gap:6px}#v2Structure .v2-tree-add select{flex:1;min-width:0;padding:6px 10px!important}
+/* Keep relation, component label and actions in separate grid tracks. */
+#v2Structure .v2-tree-node{grid-template-columns:minmax(0,1fr) auto;grid-template-rows:auto auto;column-gap:10px;row-gap:3px;min-width:0}
+#v2Structure .v2-tree-relation{grid-column:1;grid-row:1;justify-self:start;align-self:center;display:inline-flex;width:auto;min-width:48px;min-height:20px;align-items:center;justify-content:center;padding:3px 8px;line-height:1.2}
+#v2Structure .v2-tree-select{grid-column:1;grid-row:2;width:100%;min-height:36px;white-space:normal;overflow-wrap:anywhere;line-height:1.35;padding:4px 6px!important}
+#v2Structure .v2-tree-type,#v2Structure .v2-tree-label{white-space:normal;overflow-wrap:anywhere}
+#v2Structure .v2-tree-actions{grid-column:2;grid-row:1 / span 2;align-self:center;justify-self:end;gap:2px}
+#v2Structure .v2-icon-action{width:44px!important;height:44px;min-width:44px!important;min-height:44px!important}
+#v2Structure .v2-tree-add{grid-column:1/-1;min-width:0;flex-wrap:wrap}
+#v2Structure .v2-tree-add select{min-width:0;max-width:100%;min-height:44px}
+#v2Structure .v2-tree-add button{min-height:44px;white-space:nowrap}
+#v2Structure .v2-tree-select:focus-visible,#v2Structure .v2-icon-action:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+@media(max-width:600px){
+ #v2Structure .v2-tree-node{margin-left:min(calc(var(--depth)*10px),30px)!important;padding:8px!important;column-gap:6px}
+ #v2Structure .v2-tree-actions{gap:0}
+ #v2Structure .v2-icon-action{width:40px!important;height:40px;min-width:40px!important;min-height:40px!important}
+ #v2Structure .v2-tree-add{padding-left:0}
+ #v2Structure .v2-tree-add select{flex:1 1 150px}
+}
 </style>`);
 
 const start=()=>{
