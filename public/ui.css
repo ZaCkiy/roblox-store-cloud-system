@@ -457,3 +457,8 @@ button.secondary,.tab{background:var(--tonal);color:var(--on-tonal);border:1px s
 button.secondary:hover:not(:disabled),.tab:hover:not(:disabled){background:#2a3b5d;color:#fff}
 .product,.inventory-item,.studio-history-item{background:var(--surface-raised);border:1px solid var(--line);border-radius:15px;box-shadow:none}
 :where(.card,.product,.inventory-item) :where(img){max-width:100%}
+
+/* Semantic outline icon system for primary navigation */
+.tabs .tab{display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.tabs .tab svg{width:17px;height:17px;flex:none;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+@media(max-width:700px){.tabs .tab{flex-direction:column;gap:4px}}
