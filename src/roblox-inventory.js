@@ -28,9 +28,10 @@ export function getRobloxCooldown(lastRequestAt = 0, retryAt = 0, now = Date.now
   };
 }
 
-export function resolveSyncedCollection(existingCollection) {
-  const collection = String(existingCollection || "LIVE").trim().toUpperCase();
-  return collection === "HIDDEN" ? "LIVE" : collection;
+export function resolveSyncedCollection(_existingCollection) {
+  // Roblox Inventory is authoritative. Any asset returned by Roblox belongs to LIVE,
+  // even if an old D1 row was previously mislabeled OTHER or HIDDEN.
+  return "LIVE";
 }
 
 export function countChangedInventoryItems(existingRows, nextItems) {
@@ -165,19 +166,16 @@ export async function syncRobloxInventory(env, { force = false } = {}) {
   try {
     const inventory = await fetchRobloxCollectibles(userId, apiKey);
     const existing = await env.DB.prepare("SELECT item_id,stock,rap,value,thumbnail_url,collection_name FROM limited_inventory_items").all();
-    const existingById = new Map((existing.results || []).map(row => [String(row.item_id), row]));
-    const payload = inventory.items.map(item => {
-      const old = existingById.get(item.item_id) || {};
-      return {
-        item_id: item.item_id,
-        name: item.name,
-        rap: 0,
-        value: 0,
-        stock: item.stock,
-        thumbnail_url: "",
-        collection_name: resolveSyncedCollection(old.collection_name)
-      };
-    });
+    const payload = inventory.items.map(item => ({
+      item_id: item.item_id,
+      name: item.name,
+      rap: 0,
+      value: 0,
+      stock: item.stock,
+      thumbnail_url: "",
+      // A Roblox-owned asset can never be classified as OTHER.
+      collection_name: "LIVE"
+    }));
     const changedCount = countChangedInventoryItems(existing.results || [], payload);
     const jsonPayload = JSON.stringify(payload);
     const upsert = env.DB.prepare(
