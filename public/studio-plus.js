@@ -91,7 +91,7 @@ document.head.insertAdjacentHTML("beforeend",`<style>
 @media(max-width:600px){
  #v2Structure .v2-tree-node{margin-left:min(calc(var(--depth)*10px),30px)!important;padding:8px!important;column-gap:6px}
  #v2Structure .v2-tree-actions{gap:0}
- #v2Structure .v2-icon-action{width:40px!important;height:40px;min-width:40px!important;min-height:40px!important}
+ #v2Structure .v2-icon-action{width:44px!important;height:44px;min-width:44px!important;min-height:44px!important}
  #v2Structure .v2-tree-add{padding-left:0}
  #v2Structure .v2-tree-add select{flex:1 1 150px}
 }
