@@ -1,7 +1,7 @@
 // Tampilan ringkas Material You: hanya gaya dan label tombol, tanpa mengubah aksi.
 (()=>{
 document.head.insertAdjacentHTML("beforeend",`<style>
-:root{--bg:#141318;--panel:#211f26;--high:#2b2930;--line:#49454f;--text:#e6e0e9;--muted:#cac4d0;--accent:#d0bcff;--on:#381e72;--tonal:#4a4458;--on-tonal:#e8def8}
+
 body{background:var(--bg)!important;font-size:14px}
 .card{background:var(--panel)!important;border:0!important;border-radius:20px!important;padding:16px!important;margin:12px 0!important}
 .products,#limitedInventoryList{display:grid!important;grid-template-columns:repeat(auto-fill,minmax(148px,1fr))!important;gap:8px!important;margin-top:12px}
@@ -11,7 +11,7 @@ body{background:var(--bg)!important;font-size:14px}
 .product .row{display:grid!important;grid-template-columns:1fr 1fr;gap:6px;margin-top:auto!important;padding-top:8px}
 .inventory-info,.inventory-edit{display:flex;flex-direction:column;gap:6px;min-width:0;height:100%}
 .inventory-item input{width:100%;min-width:0;padding:8px 10px!important}.inventory-item .label{margin:0}.manual-collection-fixed{font-size:10px;padding:4px 6px!important}
-button{min-height:38px!important;padding:8px 14px!important;font-size:13px}
+button{min-height:44px!important;padding:8px 14px!important;font-size:13px}
 button svg,button.ic span{pointer-events:none}
 button.ic{display:inline-flex;align-items:center;justify-content:center;gap:6px}
 button.ic svg{width:18px;height:18px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
@@ -27,7 +27,7 @@ const paint=()=>document.querySelectorAll("button:not(.tab)").forEach(b=>{
  b.title=text;b.setAttribute("aria-label",text);b.classList.add("ic");
  b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="'+P[m[0]]+'"/></svg>'+(m[1]?"<span>"+m[1]+"</span>":"");
 });
-document.body.append(Object.assign(document.createElement("script"),{src:"/studio-plus.js"}));
-document.body.append(Object.assign(document.createElement("script"),{src:"/ux.js"}));
+document.body.append(Object.assign(document.createElement("script"),{src:"/studio-plus.js?v=20261228-ui-audit-v3"}));
+
 new MutationObserver(paint).observe(document.body,{childList:true,subtree:true});paint();
 })();
